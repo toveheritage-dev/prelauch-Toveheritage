@@ -1,0 +1,16 @@
+User-agent: *
+Allow: /
+Allow: /artists
+Allow: /information
+Allow: /contact
+
+Disallow: /dashboard
+Disallow: /vault
+Disallow: /backoffice
+Disallow: /onboarding
+Disallow: /login
+Disallow: /signup
+Disallow: /kyc
+
+# Update domain if deploying under another hostname
+Sitemap: https://toveheritage.org/sitemap.xml

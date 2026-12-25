@@ -1,0 +1,1886 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  AlertTriangle,
+  Award,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  Copy,
+  ExternalLink,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  Wallet,
+  X,
+} from 'lucide-react'
+import { useAuth } from '../context/useAuth'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
+import { useStellarWallet } from '../features/wallet/useStellarWallet'
+import type { EscrowAccountCheckResult } from '../features/wallet/StellarWalletContextObject'
+import {
+  deriveCertificateAssetCode,
+  resolveQuotationMemoText,
+} from '../features/wallet/stellarAsset'
+import { buildStellarExpertTxUrl } from '../features/wallet/stellarConfig'
+import StellarNetworkAlert from '../features/wallet/StellarNetworkAlert'
+import { quotationsApi, transactionsApi, usersApi } from '../services/heritageApi'
+import type {
+  ApiArtwork,
+  ApiBuyerSearchResult,
+  ApiQuotation,
+  ApiQuotationBreakdown,
+  ApiTransaction,
+  ShippingFeeRecipient,
+} from '../types/api'
+import { formatShortDate, formatUsdc, resolveMediaUrl, shortenStellarKey } from '../utils/media'
+import { FAST_MUSEUM_TRANSITION, MUSEUM_EASE } from '../utils/motion'
+import QuotationBreakdownTable from './QuotationBreakdownTable'
+import {
+  extractBreakdownFromQuotation,
+} from '../utils/quotationBreakdown'
+
+export type QuotationFlowStep = 1 | 2 | 3 | 4
+
+interface QuotationFlowModalProps {
+  isOpen: boolean
+  onClose: () => void
+  availableArtworks?: ApiArtwork[]
+  initialArtwork?: ApiArtwork | null
+  initialQuotation?: ApiQuotation | null
+  onQuotationCreated?: (created: ApiQuotation) => Promise<void> | void
+  onQuotationUpdated?: (updated: ApiQuotation) => Promise<void> | void
+  onPaymentVerified?: (
+    verifiedTx: ApiTransaction,
+    updatedQuotation: ApiQuotation
+  ) => Promise<void> | void
+}
+
+type CheckoutProgressStep =
+  | 'IDLE'
+  | 'VALIDATING_ORDER'
+  | 'SIGNING_FREIGHTER'
+  | 'SUBMITTING_STELLAR'
+  | 'VERIFYING_BACKEND'
+  | 'CONFIRMED'
+
+const STEP_LABELS: { step: QuotationFlowStep; label: string }[] = [
+  { step: 1, label: 'Agreement' },
+  { step: 2, label: 'Quotation' },
+  { step: 3, label: 'Payment' },
+  { step: 4, label: 'Settlement' },
+]
+
+function resolveInitialStepForQuotation(q?: ApiQuotation | null): QuotationFlowStep {
+  if (!q) return 1
+  if (q.status === 'COMPLETED' || q.transaction?.paymentStatus === 'PAYMENT_VERIFIED') {
+    return 4
+  }
+  if (q.status === 'ACCEPTED') {
+    return 3
+  }
+  return 2
+}
+
+function getInlinePaymentCopy(step: CheckoutProgressStep): string {
+  switch (step) {
+    case 'VALIDATING_ORDER':
+      return 'Preparing Soroban Split & Checkout...'
+    case 'SIGNING_FREIGHTER':
+      return 'Waiting for Freighter Signature...'
+    case 'SUBMITTING_STELLAR':
+      return 'Submitting to Stellar (~5s)...'
+    case 'VERIFYING_BACKEND':
+      return 'Verifying & Minting COA...'
+    case 'CONFIRMED':
+      return 'Payment Verified'
+    default:
+      return ''
+  }
+}
+
+export default function QuotationFlowModal({
+  isOpen,
+  onClose,
+  availableArtworks = [],
+  initialArtwork = null,
+  initialQuotation = null,
+  onQuotationCreated,
+  onQuotationUpdated,
+  onPaymentVerified,
+}: QuotationFlowModalProps) {
+  const { user } = useAuth()
+  const {
+    connected,
+    address,
+    isWrongNetwork,
+    xlmBalance,
+    accountNeedsFunding,
+    connecting,
+    stellarConfig,
+    prefetchedFeeStroops,
+    connectWallet,
+    prefetchCheckoutParams,
+    checkAccountActiveOnHorizon,
+    fundAccountWithFriendbot,
+    hasCertificateTrustline,
+    authorizeCertificateTrustline,
+    sendEscrowPayment,
+  } = useStellarWallet()
+
+  const canCreateQuotation =
+    user?.role === 'BACKOFFICE' ||
+    (user?.role === 'COLLECTOR' && availableArtworks.length > 0)
+
+  const unlockedArtworks = useMemo(
+    () =>
+      availableArtworks.filter(
+        (w) =>
+          !w.isLockedForTransaction &&
+          (user?.role === 'BACKOFFICE' ||
+            !w.currentOwnerId ||
+            w.currentOwnerId === user?.id)
+      ),
+    [availableArtworks, user?.id, user?.role]
+  )
+
+  const [step, setStep] = useState<QuotationFlowStep>(() =>
+    resolveInitialStepForQuotation(initialQuotation)
+  )
+  const [activeQuotation, setActiveQuotation] = useState<ApiQuotation | null>(initialQuotation)
+
+  // Step 1 form state
+  const [selectedArtworkId, setSelectedArtworkId] = useState<string>(
+    () =>
+      initialQuotation?.artworkId ||
+      initialArtwork?.id ||
+      unlockedArtworks[0]?.id ||
+      availableArtworks[0]?.id ||
+      ''
+  )
+  const [buyerSearchQuery, setBuyerSearchQuery] = useState('')
+  const [buyerState, setBuyerState] = useState<{
+    key: string
+    rows: ApiBuyerSearchResult[]
+  }>({ key: '', rows: [] })
+  const [buyerDropdownOpen, setBuyerDropdownOpen] = useState(false)
+  const [loadingBuyers, setLoadingBuyers] = useState(false)
+  const [selectedBuyer, setSelectedBuyer] = useState<ApiBuyerSearchResult | null>(null)
+
+  const [agreedPrice, setAgreedPrice] = useState('')
+  const [shippingFee, setShippingFee] = useState('')
+  const [shippingFeeRecipient, setShippingFeeRecipient] =
+    useState<ShippingFeeRecipient>('SELLER')
+  const [currency, setCurrency] = useState<'XLM' | 'USDC'>('XLM')
+  const [additionalTerms, setAdditionalTerms] = useState(
+    'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
+  )
+
+  const [previewState, setPreviewState] = useState<{
+    key: string
+    data: ApiQuotationBreakdown
+  } | null>(null)
+  const [loadingPreview, setLoadingPreview] = useState(false)
+
+  // Step 2 & 3 interactive states
+  const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [copiedLink, setCopiedLink] = useState(false)
+  const [copiedCode, setCopiedCode] = useState(false)
+
+  // Stellar wallet / checkout states for Step 3
+  const [trustlineReady, setTrustlineReady] = useState(false)
+  const [checkedTrustKey, setCheckedTrustKey] = useState('')
+  const [trustlineStage, setTrustlineStage] = useState<
+    'IDLE' | 'SIGNING_FREIGHTER' | 'SUBMITTING_STELLAR'
+  >('IDLE')
+  const [escrowCheck, setEscrowCheck] = useState<EscrowAccountCheckResult | null>(null)
+  const [fundingEscrow, setFundingEscrow] = useState(false)
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutProgressStep>('IDLE')
+  const [refreshingStatus, setRefreshingStatus] = useState(false)
+  const [releasingSettlement, setReleasingSettlement] = useState(false)
+
+  const buyerBoxRef = useRef<HTMLDivElement | null>(null)
+
+  const displayedArtwork: Partial<ApiArtwork> | null =
+    activeQuotation?.artwork ||
+    availableArtworks.find((w) => w.id === selectedArtworkId) ||
+    initialArtwork ||
+    unlockedArtworks[0] ||
+    null
+
+  const resolvedArtworkId =
+    activeQuotation?.artworkId || selectedArtworkId || displayedArtwork?.id || ''
+
+  const normalizedShippingNum = Number(shippingFee)
+  const effectiveShippingFee =
+    shippingFee.trim() === '' ||
+    !Number.isFinite(normalizedShippingNum) ||
+    normalizedShippingNum < 0
+      ? 0
+      : normalizedShippingNum
+
+  const previewRequestKey = `${resolvedArtworkId}:${agreedPrice}:${effectiveShippingFee}:${shippingFeeRecipient}:${currency}`
+
+  // Sync external initialQuotation changes when opening modal cleanly
+  const syncMarker = `${isOpen}:${initialQuotation?.id || ''}:${initialArtwork?.id || ''}`
+  const lastSyncRef = useRef<string>('')
+  useEffect(() => {
+    if (lastSyncRef.current === syncMarker) return
+    lastSyncRef.current = syncMarker
+    if (!isOpen) return
+
+    const timer = window.setTimeout(() => {
+      setErrorMsg(null)
+      setCheckoutStep('IDLE')
+      if (initialQuotation) {
+        setActiveQuotation(initialQuotation)
+        setSelectedArtworkId(initialQuotation.artworkId)
+        setStep(resolveInitialStepForQuotation(initialQuotation))
+      } else {
+        setActiveQuotation(null)
+        setSelectedArtworkId(
+          initialArtwork?.id || unlockedArtworks[0]?.id || availableArtworks[0]?.id || ''
+        )
+        setBuyerSearchQuery('')
+        setSelectedBuyer(null)
+        setAgreedPrice('')
+        setShippingFee('')
+        setShippingFeeRecipient('SELLER')
+        setCurrency('XLM')
+        setStep(1)
+      }
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [
+    isOpen,
+    syncMarker,
+    initialQuotation,
+    initialArtwork,
+    unlockedArtworks,
+    availableArtworks,
+  ])
+
+  // Close buyer dropdown on outside click
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (buyerBoxRef.current && !buyerBoxRef.current.contains(e.target as Node)) {
+        setBuyerDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [])
+
+  const buyerRequestKey = `${resolvedArtworkId}:${buyerSearchQuery.trim()}`
+  const buyerResults = buyerState.key === buyerRequestKey ? buyerState.rows : []
+
+  // Step 1 Buyer Search API (instant on artwork change/empty query, 180ms debounce when typing)
+  useEffect(() => {
+    if (!isOpen || step !== 1 || activeQuotation || !canCreateQuotation) return
+    let active = true
+    const trimmed = buyerSearchQuery.trim()
+    const delayMs = trimmed.length === 0 ? 0 : 180
+    const timer = window.setTimeout(() => {
+      setLoadingBuyers(true)
+      void usersApi
+        .searchBuyers({
+          q: trimmed || undefined,
+          artworkId: resolvedArtworkId || undefined,
+          limit: 12,
+        })
+        .then((rows) => {
+          if (active) setBuyerState({ key: buyerRequestKey, rows })
+        })
+        .catch(() => {
+          if (active) setBuyerState({ key: buyerRequestKey, rows: [] })
+        })
+        .finally(() => {
+          if (active) setLoadingBuyers(false)
+        })
+    }, delayMs)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [isOpen, step, activeQuotation, buyerSearchQuery, resolvedArtworkId, canCreateQuotation, buyerRequestKey])
+
+  // Step 1 Auto-Calculated Smart Contract Preview Bar (debounced 250ms)
+  useEffect(() => {
+    if (!isOpen || step !== 1 || activeQuotation || !canCreateQuotation) return
+    const numPrice = Number(agreedPrice)
+
+    if (!resolvedArtworkId || !Number.isFinite(numPrice) || numPrice <= 0) {
+      return
+    }
+
+    let active = true
+    const timer = window.setTimeout(() => {
+      setLoadingPreview(true)
+      void quotationsApi
+        .previewBreakdown({
+          artworkId: resolvedArtworkId,
+          agreedPrice: numPrice,
+          shippingFee: effectiveShippingFee,
+          shippingFeeRecipient,
+          currency,
+          isGalleryCollab: false,
+          sellerSplitPct: 100,
+          gallerySplitPct: 0,
+          settlementMode: 'IMMEDIATE',
+        })
+        .then((bd) => {
+          if (active) setPreviewState({ key: previewRequestKey, data: bd })
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingPreview(false)
+        })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [
+    isOpen,
+    step,
+    activeQuotation,
+    resolvedArtworkId,
+    agreedPrice,
+    effectiveShippingFee,
+    shippingFeeRecipient,
+    currency,
+    previewRequestKey,
+    canCreateQuotation,
+  ])
+
+  const liveBreakdownPreview =
+    previewState && previewState.key === previewRequestKey ? previewState.data : null
+
+  // Stellar pre-checks on Step 3
+  const issuerPublicKey = stellarConfig.thWalletPublicKey
+  const validIssuerKey = /^G[A-Z2-7]{55}$/.test(issuerPublicKey || '')
+  const assetCode = activeQuotation ? deriveCertificateAssetCode(activeQuotation.artworkId) : ''
+  const trustlineCheckKey =
+    isOpen &&
+    step === 3 &&
+    activeQuotation &&
+    connected &&
+    address &&
+    !isWrongNetwork &&
+    issuerPublicKey
+      ? `${address}:${assetCode}:${issuerPublicKey}`
+      : ''
+
+  useEffect(() => {
+    if (!isOpen || step !== 3 || !validIssuerKey) return
+    let active = true
+    checkAccountActiveOnHorizon(issuerPublicKey)
+      .then((res) => {
+        if (active) setEscrowCheck(res)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [isOpen, step, validIssuerKey, issuerPublicKey, checkAccountActiveOnHorizon])
+
+  useEffect(() => {
+    if (!isOpen || step !== 3 || !connected || !address || isWrongNetwork) return
+    let active = true
+    prefetchCheckoutParams(address)
+      .then(() => {
+        if (!trustlineCheckKey || !active) return
+        return hasCertificateTrustline({ assetCode, issuerPublicKey }).then((ok) => {
+          if (active) {
+            setTrustlineReady(ok)
+            setCheckedTrustKey(trustlineCheckKey)
+          }
+        })
+      })
+      .catch(() => {
+        if (active && trustlineCheckKey) setCheckedTrustKey(trustlineCheckKey)
+      })
+    return () => {
+      active = false
+    }
+  }, [
+    isOpen,
+    step,
+    connected,
+    address,
+    isWrongNetwork,
+    trustlineCheckKey,
+    assetCode,
+    issuerPublicKey,
+    prefetchCheckoutParams,
+    hasCertificateTrustline,
+  ])
+
+  const isBusy =
+    submitting ||
+    releasingSettlement ||
+    fundingEscrow ||
+    trustlineStage !== 'IDLE' ||
+    (checkoutStep !== 'IDLE' && checkoutStep !== 'CONFIRMED')
+
+  const handleSafeClose = () => {
+    if (isBusy) return
+    onClose()
+  }
+
+  useBodyScrollLock(isOpen)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isBusy) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, isBusy, onClose])
+
+  const handleBackStep = () => {
+    if (isBusy) return
+    if (step === 3 && activeQuotation) {
+      setStep(2)
+      return
+    }
+    if (step === 2 && !initialQuotation) {
+      setStep(1)
+      return
+    }
+    onClose()
+  }
+
+  const handleCreateQuotationLink = async () => {
+    if (!resolvedArtworkId) {
+      setErrorMsg('Please select an artwork for the Quotation first.')
+      return
+    }
+    const targetEmail = selectedBuyer?.email || (buyerSearchQuery.includes('@') ? buyerSearchQuery.trim() : '')
+    if (!selectedBuyer && !targetEmail) {
+      setErrorMsg('Please select a Collector Buyer from the search field first.')
+      return
+    }
+    const numPrice = Number(agreedPrice)
+    if (!Number.isFinite(numPrice) || numPrice <= 0) {
+      setErrorMsg('Please enter a valid Agreed Purchase Price.')
+      return
+    }
+    if (shippingFee.trim() !== '' && (!Number.isFinite(Number(shippingFee)) || Number(shippingFee) < 0)) {
+      setErrorMsg('Shipment Price must be a valid number >= 0.')
+      return
+    }
+
+    setSubmitting(true)
+    setErrorMsg(null)
+    try {
+      const created = await quotationsApi.create({
+        artworkId: resolvedArtworkId,
+        buyerId: selectedBuyer?.id,
+        buyerEmail: selectedBuyer ? undefined : targetEmail,
+        agreedPrice: numPrice,
+        shippingFee: effectiveShippingFee,
+        shippingFeeRecipient,
+        currency,
+        isGalleryCollab: false,
+        sellerSplitPct: 100,
+        gallerySplitPct: 0,
+        settlementMode: 'IMMEDIATE',
+        additionalTerms: additionalTerms.trim() || undefined,
+        sendImmediately: true,
+      })
+
+      setActiveQuotation(created)
+      setStep(2)
+      await onQuotationCreated?.(created)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create Quotation Link')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleCopyQuotationLink = () => {
+    if (!activeQuotation) return
+    const shareUrl = `${window.location.origin}/quotations/${activeQuotation.quotationCode}`
+    navigator.clipboard?.writeText(shareUrl)
+    setCopiedLink(true)
+    window.setTimeout(() => setCopiedLink(false), 1800)
+  }
+
+  const handleCopyQuotationCode = () => {
+    if (!activeQuotation) return
+    navigator.clipboard?.writeText(activeQuotation.quotationCode)
+    setCopiedCode(true)
+    window.setTimeout(() => setCopiedCode(false), 1800)
+  }
+
+  const handleBuyerAcceptOffer = async () => {
+    if (!activeQuotation || submitting) return
+    setSubmitting(true)
+    setErrorMsg(null)
+    try {
+      const updated = await quotationsApi.respond(activeQuotation.id, {
+        decision: 'ACCEPTED',
+      })
+      setActiveQuotation(updated)
+      setStep(3)
+      if (connected && address) {
+        void prefetchCheckoutParams(address)
+      }
+      await onQuotationUpdated?.(updated)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to accept Quotation')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleRefreshPaymentStatus = async () => {
+    if (!activeQuotation || refreshingStatus) return
+    setRefreshingStatus(true)
+    setErrorMsg(null)
+    try {
+      const latest = await quotationsApi.getByCode(activeQuotation.quotationCode)
+      setActiveQuotation(latest)
+      await onQuotationUpdated?.(latest)
+      if (
+        latest.status === 'COMPLETED' ||
+        latest.transaction?.paymentStatus === 'PAYMENT_VERIFIED'
+      ) {
+        setStep(4)
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to check Quotation status')
+    } finally {
+      setRefreshingStatus(false)
+    }
+  }
+
+  const handleFundEscrow = async () => {
+    if (!validIssuerKey || fundingEscrow) return
+    setFundingEscrow(true)
+    setErrorMsg(null)
+    try {
+      await fundAccountWithFriendbot(issuerPublicKey)
+      const res = await checkAccountActiveOnHorizon(issuerPublicKey)
+      setEscrowCheck(res)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Friendbot activation failed')
+    } finally {
+      setFundingEscrow(false)
+    }
+  }
+
+  const handleAuthorizeTrustline = async () => {
+    if (!activeQuotation || isBusy) return
+    setTrustlineStage('SIGNING_FREIGHTER')
+    setErrorMsg(null)
+    try {
+      await authorizeCertificateTrustline({
+        assetCode,
+        issuerPublicKey,
+        onStageChange: (st) => setTrustlineStage(st),
+      })
+      setTrustlineReady(true)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to authorize Trustline')
+    } finally {
+      setTrustlineStage('IDLE')
+    }
+  }
+
+  const handlePayWithFreighter = async () => {
+    if (!activeQuotation || isBusy) return
+    if (!issuerPublicKey) {
+      setErrorMsg('Platform Stellar wallet configuration is not available.')
+      return
+    }
+    setErrorMsg(null)
+    setCheckoutStep('VALIDATING_ORDER')
+    try {
+      const initializedTx = await transactionsApi.initiate({
+        quotationId: activeQuotation.id,
+        buyerWallet: address || undefined,
+      })
+
+      const payoutOps = initializedTx.royaltyBreakdown?.payoutPlan?.operations
+      const certId =
+        activeQuotation.artwork.certificate?.certificateId ||
+        `#COA-TH-${activeQuotation.artworkId.slice(-6).toUpperCase()}`
+      const memoText = resolveQuotationMemoText(
+        activeQuotation.id,
+        activeQuotation.quotationCode
+      )
+
+      const txHash = await sendEscrowPayment({
+        destination: issuerPublicKey,
+        amount: initializedTx.totalAmount || activeQuotation.totalPayment,
+        memoText,
+        payoutOperations: payoutOps?.map((op) => ({
+          destination: op.destination,
+          amount: op.amount,
+          roleLabel: op.roleLabel,
+        })),
+        coaProof: {
+          assetCode,
+          certificateId: certId,
+        },
+        onStageChange: (stage) => setCheckoutStep(stage),
+      })
+
+      setCheckoutStep('VERIFYING_BACKEND')
+      const verifiedTx = await transactionsApi.verifyPayment({
+        quotationId: activeQuotation.id,
+        txHash,
+      })
+
+      const refreshedQuotation = await quotationsApi
+        .getByCode(activeQuotation.quotationCode)
+        .catch(() => ({
+          ...activeQuotation,
+          status: 'COMPLETED' as const,
+          transaction: verifiedTx,
+        }))
+
+      setActiveQuotation(refreshedQuotation)
+      setCheckoutStep('CONFIRMED')
+      setStep(4)
+      await onPaymentVerified?.(verifiedTx, refreshedQuotation)
+    } catch (err) {
+      setCheckoutStep('IDLE')
+      setErrorMsg(err instanceof Error ? err.message : 'Stellar Testnet payment failed')
+    }
+  }
+
+  const handleReleaseManagedSettlement = async () => {
+    if (!activeQuotation?.transaction?.id || releasingSettlement) return
+    setReleasingSettlement(true)
+    setErrorMsg(null)
+    try {
+      const updatedTx = await transactionsApi.releaseSettlement(
+        activeQuotation.transaction.id
+      )
+      const latestQuote = await quotationsApi
+        .getByCode(activeQuotation.quotationCode)
+        .catch(() => ({ ...activeQuotation, transaction: updatedTx }))
+      setActiveQuotation(latestQuote)
+      if (updatedTx.recoveryWarning) {
+        setErrorMsg(updatedTx.recoveryWarning)
+      }
+      await onQuotationUpdated?.(latestQuote)
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to release settlement on Horizon'
+      )
+    } finally {
+      setReleasingSettlement(false)
+    }
+  }
+
+  const isBuyerViewer = Boolean(
+    user && activeQuotation && activeQuotation.buyerId === user.id
+  )
+  const isBackofficeViewer = Boolean(user && user.role === 'BACKOFFICE')
+
+  const quotationBreakdown = activeQuotation
+    ? extractBreakdownFromQuotation(activeQuotation)
+    : null
+  const activeTx = activeQuotation?.transaction || null
+  const isPaymentVerified = Boolean(
+    activeQuotation?.status === 'COMPLETED' ||
+      activeTx?.paymentStatus === 'PAYMENT_VERIFIED'
+  )
+
+  const escrowNeedsFunding = Boolean(
+    validIssuerKey &&
+      escrowCheck?.checkedAddress === issuerPublicKey &&
+      !escrowCheck.active &&
+      escrowCheck.status === 404
+  )
+  const checkingTrustline = Boolean(
+    trustlineCheckKey && checkedTrustKey !== trustlineCheckKey
+  )
+  const escrowCheckPending = Boolean(
+    validIssuerKey && step === 3 && escrowCheck?.checkedAddress !== issuerPublicKey
+  )
+  const numericBalance = xlmBalance !== null ? Number(xlmBalance) : null
+  const requiredTotal = quotationBreakdown?.totalPayment ?? 0
+  const insufficientBalance =
+    numericBalance !== null && numericBalance < requiredTotal + 1
+
+  const certTxExplorer = buildStellarExpertTxUrl(
+    activeTx?.certificateTxHash || activeTx?.stellarTxHash,
+    stellarConfig.explorerTxBaseUrl
+  )
+  const settlementTxExplorer = buildStellarExpertTxUrl(
+    activeTx?.settlementTxHash,
+    stellarConfig.explorerTxBaseUrl
+  )
+
+  const shareLink = activeQuotation
+    ? `${window.location.origin}/quotations/${activeQuotation.quotationCode}`
+    : ''
+
+  const modalTree = (
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: MUSEUM_EASE }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+          onClick={handleSafeClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.99 }}
+            transition={FAST_MUSEUM_TRANSITION}
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex flex-col lg:flex-row w-[95vw] lg:w-full max-w-5xl max-h-[92dvh] lg:max-h-[90dvh] lg:h-[min(860px,90dvh)] bg-black border border-[#222222] rounded-2xl overflow-hidden shadow-2xl my-auto"
+          >
+            <div
+              data-lenis-prevent
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col lg:contents"
+            >
+              {/* LEFT COLUMN (~35%): FIXED ARTWORK PANEL */}
+              <aside
+                data-lenis-prevent
+                className="lg:w-[35%] lg:shrink-0 bg-[#050505] border-b lg:border-b-0 lg:border-r border-[#222222] p-5 sm:p-7 flex flex-col justify-between gap-4 sm:gap-6 lg:overflow-y-auto lg:overscroll-contain"
+              >
+              <div className="space-y-4 sm:space-y-6">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleBackStep}
+                    aria-label="Back or close Quotation Flow"
+                    className="inline-flex items-center gap-1.5 text-xs text-[#A3A3A3] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>{step > 1 && (!initialQuotation || step > 2) ? 'Back' : 'Close'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleSafeClose}
+                    className="lg:hidden text-[#737373] hover:text-white cursor-pointer"
+                    aria-label="Close modal"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* White Gallery Matting Frame */}
+                <div className="bg-white p-4 sm:p-5 flex items-center justify-center aspect-[4/3] shadow-inner">
+                  {displayedArtwork?.imageUrl ? (
+                    <img
+                      src={resolveMediaUrl(displayedArtwork.imageUrl)}
+                      alt={displayedArtwork.title || 'Artwork'}
+                      loading="eager"
+                      decoding="async"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] uppercase tracking-widest text-neutral-400">
+                      Select Artwork
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <h2 className="text-xl sm:text-2xl font-light tracking-tight text-white leading-snug">
+                    {displayedArtwork?.title || 'Select Artwork'}
+                  </h2>
+                  <p className="text-xs text-[#9E9E9E]">
+                    {displayedArtwork?.artist?.name || 'Tove Heritage Artist'}
+                  </p>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-4 pt-4 border-t border-[#1C1C1C] text-xs">
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#666666]">
+                      Medium
+                    </dt>
+                    <dd className="text-[#E5E5E5] mt-1 leading-relaxed">
+                      {displayedArtwork?.medium || '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#666666]">
+                      Dimension
+                    </dt>
+                    <dd className="text-[#E5E5E5] mt-1 leading-relaxed">
+                      {displayedArtwork?.dimension || '—'}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="hidden lg:flex items-center justify-between gap-2 pt-4 border-t border-[#181818] text-[10px] uppercase tracking-[0.12em] text-[#666666]">
+                <span className="whitespace-nowrap">Stellar Testnet · SEP-41</span>
+                <span className="whitespace-nowrap font-mono">
+                  {activeQuotation?.quotationCode || 'NEW QUOTATION'}
+                </span>
+              </div>
+            </aside>
+
+            {/* RIGHT COLUMN (~65%): INTERACTIVE 4-STEP PANEL */}
+            <section className="lg:flex-1 lg:min-h-0 bg-[#0A0A0A] flex flex-col lg:overflow-hidden">
+              {/* Top Horizontal Progress Stepper + Close Button */}
+              <div className="shrink-0 flex items-start justify-between gap-2 sm:gap-4 px-5 sm:px-8 pt-5 sm:pt-7 pb-5 border-b border-[#1E1E1E]">
+                <nav aria-label="Quotation flow steps" className="flex-1 flex items-center min-w-0">
+                  {STEP_LABELS.map((item, idx) => {
+                    const isCompleted = step > item.step || (item.step === 4 && step === 4)
+                    const isCurrent = step === item.step
+                    const canJump =
+                      activeQuotation !== null &&
+                      item.step >= 2 &&
+                      (item.step < 4 || isPaymentVerified)
+
+                    return (
+                      <div key={item.step} className="flex-1 flex items-center last:flex-none">
+                        <button
+                          type="button"
+                          disabled={!canJump}
+                          onClick={() => {
+                            if (canJump) setStep(item.step)
+                          }}
+                          className={`flex flex-col items-center gap-1.5 group ${
+                            canJump ? 'cursor-pointer' : 'cursor-default'
+                          }`}
+                        >
+                          <span
+                            className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-mono border transition-colors ${
+                              isCurrent
+                                ? 'bg-white text-black border-white font-semibold'
+                                : isCompleted
+                                  ? 'bg-[#10B981]/20 text-[#10B981] border-[#10B981]'
+                                  : 'bg-black text-[#666666] border-[#2A2A2A]'
+                            }`}
+                          >
+                            {isCompleted && !isCurrent ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              item.step
+                            )}
+                          </span>
+                          <span
+                            className={`text-[9px] sm:text-[10px] uppercase tracking-[0.06em] sm:tracking-[0.14em] whitespace-nowrap ${
+                              isCurrent
+                                ? 'text-white font-medium'
+                                : isCompleted
+                                  ? 'text-[#A3A3A3]'
+                                  : 'text-[#555555]'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                        </button>
+                        {idx < STEP_LABELS.length - 1 && (
+                          <div
+                            className={`flex-1 h-px mx-1.5 sm:mx-3 -mt-4 sm:-mt-5 transition-colors ${
+                              step > item.step ? 'bg-[#10B981]/70' : 'bg-[#222222]'
+                            }`}
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
+                </nav>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleSafeClose}
+                  className="hidden lg:inline-flex text-[#737373] hover:text-white transition-colors p-1 cursor-pointer disabled:opacity-40"
+                  aria-label="Close Quotation Flow"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div
+                data-lenis-prevent
+                className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain px-5 sm:px-8 pb-6 sm:pb-8"
+              >
+                {errorMsg && (
+                <div className="mt-5 border border-red-800/70 bg-red-950/35 px-4 py-3 rounded-lg text-xs text-red-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span className="whitespace-pre-line">{errorMsg}</span>
+                </div>
+              )}
+
+              {/* ==================== STEP 1: PURCHASE AGREEMENT ==================== */}
+              {step === 1 && !activeQuotation && !canCreateQuotation && (
+                <div className="mt-6 border border-[#78350F] bg-[#1A1005] rounded-xl p-6 text-xs text-[#F59E0B] leading-relaxed">
+                  Only verified Collectors who own the artwork or Backoffice admins can create quotations.
+                </div>
+              )}
+
+              {step === 1 && (activeQuotation || canCreateQuotation) && (
+                <div className="mt-6 space-y-6">
+                  <div>
+                    <h3 className="text-lg font-light text-white tracking-wide">
+                      Purchase Agreement
+                    </h3>
+                    <p className="text-xs text-[#737373] mt-1">
+                      Configure Buyer, Agreed Purchase Price, and Shipment Price.
+                    </p>
+                  </div>
+
+                  {/* Artwork Selector (if multiple owned works available and not locked to initial) */}
+                  {unlockedArtworks.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                        Artwork Listing
+                      </label>
+                      <select
+                        value={selectedArtworkId}
+                        onChange={(e) => {
+                          setSelectedArtworkId(e.target.value)
+                          setSelectedBuyer(null)
+                          setBuyerSearchQuery('')
+                        }}
+                        className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
+                      >
+                        {unlockedArtworks.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.title} · {w.artist?.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Select Buyer Searchable Combobox */}
+                  <div className="space-y-1.5" ref={buyerBoxRef}>
+                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                      Select Buyer
+                    </label>
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#666666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={buyerSearchQuery}
+                        onFocus={() => setBuyerDropdownOpen(true)}
+                        onChange={(e) => {
+                          setBuyerSearchQuery(e.target.value)
+                          setSelectedBuyer(null)
+                          setBuyerDropdownOpen(true)
+                        }}
+                        placeholder="Search Buyer by name, username, or email"
+                        className="w-full bg-black border border-[#222222] rounded-lg pl-10 pr-28 py-3 text-xs text-white focus:outline-none focus:border-white"
+                      />
+                      {selectedBuyer && (
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-[10px] text-[#10B981]">
+                          <UserCheck className="w-3 h-3" />
+                          <span>{selectedBuyer.memberCode}</span>
+                        </span>
+                      )}
+
+                      {buyerDropdownOpen && (
+                        <div className="absolute left-0 right-0 mt-1.5 bg-[#0E0E0E] border border-[#262626] rounded-xl shadow-2xl z-30 max-h-56 overflow-y-auto divide-y divide-[#1A1A1A]">
+                          {(loadingBuyers || buyerState.key !== buyerRequestKey) &&
+                          buyerResults.length === 0 ? (
+                            <p className="px-4 py-3 text-[11px] text-[#737373]">
+                              Searching registered Collectors...
+                            </p>
+                          ) : buyerResults.length === 0 ? (
+                            <p className="px-4 py-3 text-[11px] text-[#737373]">
+                              No matching Collector found (excluding current owner).
+                            </p>
+                          ) : (
+                            buyerResults.map((b) => (
+                              <button
+                                key={b.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedBuyer(b)
+                                  setBuyerSearchQuery(`${b.fullName} (${b.email})`)
+                                  setBuyerDropdownOpen(false)
+                                }}
+                                className="w-full text-left px-4 py-2.5 hover:bg-[#171717] flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs text-white truncate">
+                                    {b.fullName}{' '}
+                                    <span className="text-[#737373] font-mono text-[10px]">
+                                      @{b.username}
+                                    </span>
+                                  </p>
+                                  <p className="text-[11px] text-[#888888] truncate">{b.email}</p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[10px] font-mono text-[#737373]">
+                                    {b.memberCode}
+                                  </span>
+                                  {b.kycStatus === 'VERIFIED' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-[9px] font-mono text-[#10B981]">
+                                      KYC
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Agreed Purchase Price + Currency Suffix */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                      Agreed Purchase Price
+                    </label>
+                    <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={agreedPrice}
+                        onChange={(e) => setAgreedPrice(e.target.value)}
+                        placeholder="0.00"
+                        className="flex-1 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                      />
+                      <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B]">
+                        {(['XLM', 'USDC'] as const).map((unit) => (
+                          <button
+                            key={unit}
+                            type="button"
+                            onClick={() => setCurrency(unit)}
+                            className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
+                              currency === unit
+                                ? 'bg-white text-black font-semibold'
+                                : 'text-[#737373] hover:text-white'
+                            }`}
+                          >
+                            {unit}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Shipment Price / Shipping Fee + XLM / USDC Option */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                        Shipment Price / Shipping Fee
+                      </label>
+                      <span className="text-[10px] text-[#666666]">
+                        Excluded from Royalty &amp; Platform Fee %
+                      </span>
+                    </div>
+                    <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={shippingFee}
+                        onChange={(e) => setShippingFee(e.target.value)}
+                        placeholder="0.00"
+                        className="flex-1 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                      />
+                      <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B]">
+                        {(['XLM', 'USDC'] as const).map((unit) => (
+                          <button
+                            key={unit}
+                            type="button"
+                            onClick={() => setCurrency(unit)}
+                            className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
+                              currency === unit
+                                ? 'bg-white text-black font-semibold'
+                                : 'text-[#737373] hover:text-white'
+                            }`}
+                          >
+                            {unit}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {effectiveShippingFee > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                        {(
+                          [
+                            {
+                              value: 'SELLER' as const,
+                              title: 'Allocated to Seller',
+                              desc: 'Included in Seller on-chain settlement',
+                            },
+                            {
+                              value: 'PLATFORM' as const,
+                              title: 'Handled by Tove Heritage',
+                              desc: 'Retained in Treasury / Escrow wallet',
+                            },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setShippingFeeRecipient(opt.value)}
+                            className={`text-left border rounded-lg px-3 py-2 transition-colors cursor-pointer ${
+                              shippingFeeRecipient === opt.value
+                                ? 'border-white bg-[#141414]'
+                                : 'border-[#222222] bg-black hover:border-[#444444]'
+                            }`}
+                          >
+                            <span className="block text-[11px] text-white font-medium">
+                              {opt.title}
+                            </span>
+                            <span className="block text-[10px] text-[#737373] mt-0.5">
+                              {opt.desc}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Read-Only Auto-Calculated Preview Bar (Soroban) */}
+                  {(loadingPreview || liveBreakdownPreview) && (
+                    <div className="border border-[#222222] bg-[#060606] rounded-xl p-4 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-[#A3A3A3]">
+                          <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
+                          <span>Smart Contract Auto-Calculated Breakdown</span>
+                        </span>
+                        {loadingPreview && (
+                          <span className="text-[10px] font-mono text-[#737373]">
+                            Syncing...
+                          </span>
+                        )}
+                      </div>
+                      {liveBreakdownPreview && (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-[11px] font-mono">
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                1. Artwork Price
+                              </span>
+                              <span className="text-white">
+                                {formatUsdc(liveBreakdownPreview.artworkPrice)} {currency}
+                              </span>
+                            </div>
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                2. Shipment Fee (
+                                {liveBreakdownPreview.shippingFeeRecipient === 'PLATFORM'
+                                  ? 'Treasury'
+                                  : 'Seller'}
+                                )
+                              </span>
+                              <span className="text-white">
+                                {formatUsdc(liveBreakdownPreview.shippingFee)} {currency}
+                              </span>
+                            </div>
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                3. Artist Royalty ({liveBreakdownPreview.artistRoyaltyPercent.toFixed(1)}%)
+                              </span>
+                              <span className="text-[#E5E5E5]">
+                                {formatUsdc(liveBreakdownPreview.artistRoyaltyAmount)} {currency}
+                              </span>
+                            </div>
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                4. Collector Royalty ({liveBreakdownPreview.collectorRoyaltyPercent.toFixed(2)}%)
+                              </span>
+                              <span className="text-[#E5E5E5]">
+                                {formatUsdc(liveBreakdownPreview.totalCollectorRoyalties)} {currency}
+                              </span>
+                            </div>
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                5. Platform Fee ({liveBreakdownPreview.platformFeePercent.toFixed(0)}%)
+                              </span>
+                              <span className="text-[#E5E5E5]">
+                                {formatUsdc(liveBreakdownPreview.platformFee)} {currency}
+                              </span>
+                            </div>
+                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
+                                6. Gas Fee (Live)
+                              </span>
+                              <span className="text-[#A3A3A3]">
+                                ~{liveBreakdownPreview.gasFeeEstimate.toFixed(5)} XLM
+                              </span>
+                            </div>
+                          </div>
+                          <div className="bg-black border border-[#10B981]/50 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono">
+                            <span className="text-[10px] font-sans uppercase tracking-[0.16em] text-[#10B981]">
+                              Total Payment (Excl. Shipping from Royalties)
+                            </span>
+                            <span className="text-sm text-[#10B981] font-medium">
+                              {formatUsdc(liveBreakdownPreview.totalPayment)} {currency}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Terms note (subtle optional) */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#737373]">
+                      Transaction Terms (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={additionalTerms}
+                      onChange={(e) => setAdditionalTerms(e.target.value)}
+                      className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white"
+                    />
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      disabled={submitting || !resolvedArtworkId}
+                      onClick={() => void handleCreateQuotationLink()}
+                      className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium tracking-wide hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {submitting ? 'Creating Quotation Link...' : 'Create Quotation Link'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ==================== STEP 2: QUOTATION SUMMARY & SHARE ==================== */}
+              {step === 2 && activeQuotation && quotationBreakdown && (
+                <div className="mt-6 space-y-6">
+                  <div>
+                    <h3 className="text-lg font-light text-white tracking-wide">
+                      Quotation Summary &amp; Share
+                    </h3>
+                    <p className="text-xs text-[#737373] mt-1">
+                      Private Smart Contract quotation ready to share with the designated Collector.
+                    </p>
+                  </div>
+
+                  <div className="bg-[#0D0D0D] border border-[#262626] rounded-2xl p-5 sm:p-6 space-y-5">
+                    {/* Quotation Card Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#1E1E1E]">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="bg-white p-1 w-14 h-12 shrink-0 flex items-center justify-center rounded">
+                          <img
+                            src={resolveMediaUrl(activeQuotation.artwork.imageUrl)}
+                            alt={activeQuotation.artwork.title}
+                            loading="eager"
+                            decoding="async"
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs text-white">
+                              {activeQuotation.quotationCode}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyQuotationCode}
+                              className="text-[10px] font-mono text-[#737373] hover:text-white cursor-pointer"
+                            >
+                              {copiedCode ? '(Copied)' : '(Copy)'}
+                            </button>
+                          </div>
+                          <h4 className="text-sm font-medium text-white truncate mt-0.5">
+                            {activeQuotation.artwork.title}
+                          </h4>
+                          <p className="text-[11px] text-[#888888] truncate">
+                            {activeQuotation.artwork.artist?.name || 'Original Artist'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`px-3 py-1 rounded-full text-[10px] font-mono uppercase border ${
+                          activeQuotation.status === 'COMPLETED'
+                            ? 'border-[#10B981]/60 bg-[#10B981]/15 text-[#10B981]'
+                            : activeQuotation.status === 'SENT' || activeQuotation.status === 'ACCEPTED'
+                              ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#F59E0B]'
+                              : 'border-[#333333] text-[#CCCCCC]'
+                        }`}
+                      >
+                        {activeQuotation.status}
+                      </span>
+                    </div>
+
+                    {/* Key Participants & Split Info */}
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <dt className="text-[10px] uppercase tracking-[0.14em] text-[#666666]">
+                          Designated Buyer
+                        </dt>
+                        <dd className="text-white mt-0.5">
+                          {activeQuotation.buyer.fullName}{' '}
+                          <span className="text-[#737373]">({activeQuotation.buyer.email})</span>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] uppercase tracking-[0.14em] text-[#666666]">
+                          Quotation Expiry &amp; Currency
+                        </dt>
+                        <dd className="text-white mt-0.5 font-mono text-[11px]">
+                          {quotationBreakdown.currency} · Exp {formatShortDate(activeQuotation.expirationDate)}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {/* Mandatory 6-Component Breakdown Table */}
+                    <QuotationBreakdownTable breakdown={quotationBreakdown} />
+                  </div>
+
+                  {/* Primary & Secondary Actions */}
+                  <div className="space-y-3">
+                    {isBuyerViewer &&
+                      (activeQuotation.status === 'SENT' ||
+                        activeQuotation.status === 'DRAFT') && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleBuyerAcceptOffer()}
+                          className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {submitting
+                            ? 'Accepting Quotation...'
+                            : 'Accept Quotation & Proceed to Payment'}
+                        </button>
+                      )}
+
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <button
+                        type="button"
+                        onClick={handleCopyQuotationLink}
+                        className="flex-1 rounded-full bg-white text-black py-3 px-5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {copiedLink ? (
+                          <>
+                            <Check className="w-4 h-4 text-[#10B981]" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Copy Quotation Link</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep(3)}
+                        className="flex-1 rounded-full border border-[#333333] bg-black text-white py-3 px-5 text-xs hover:border-white transition-colors cursor-pointer"
+                      >
+                        Proceed to Payment Status →
+                      </button>
+                    </div>
+                    <p className="text-[10px] font-mono text-[#666666] text-center break-all">
+                      {shareLink}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* ==================== STEP 3: PAYMENT STATUS ==================== */}
+              {step === 3 && activeQuotation && quotationBreakdown && (
+                <div className="mt-6 space-y-5">
+                  <div>
+                    <h3 className="text-lg font-light text-white tracking-wide">
+                      Payment Status
+                    </h3>
+                    <p className="text-xs text-[#737373] mt-1">
+                      Review Smart Contract total breakdown alongside live Stellar Testnet checkout.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                    {/* Left sub-column: Same Quotation Card */}
+                    <div className="xl:col-span-6 bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E1E1E]">
+                        <div className="min-w-0">
+                          <span className="font-mono text-[11px] text-[#A3A3A3]">
+                            {activeQuotation.quotationCode}
+                          </span>
+                          <p className="text-sm font-medium text-white truncate">
+                            {activeQuotation.artwork.title}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[#2E2E2E] text-[#CCCCCC]">
+                          {activeQuotation.settlementMode}
+                        </span>
+                      </div>
+
+                      <QuotationBreakdownTable breakdown={quotationBreakdown} compact />
+                    </div>
+
+                    {/* Right sub-column: Current Payment Panel */}
+                    <div className="xl:col-span-6 bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] uppercase tracking-[0.18em] text-[#888888]">
+                          Current Payment
+                        </span>
+                        {isPaymentVerified ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/60 text-[#10B981] text-[10px] font-mono uppercase">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Payment Verified</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#F59E0B] text-[10px] font-mono uppercase">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
+                            <span>Waiting for payment</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {isPaymentVerified ? (
+                        <div className="space-y-4 text-xs">
+                          <div className="border border-[#10B981]/50 bg-[#10B981]/10 rounded-xl p-4 space-y-1.5">
+                            <p className="text-[#10B981] font-medium">
+                              Stellar Transaction Confirmed On-Chain
+                            </p>
+                            <p className="text-[#CCCCCC] leading-relaxed">
+                              Ownership &amp; SEP-41 Digital Certificate are verified. Proceed to Settlement view.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setStep(4)}
+                            className="w-full rounded-full bg-white text-black py-3 text-xs font-medium hover:bg-[#E5E5E5] cursor-pointer"
+                          >
+                            View Settlement &amp; Digital Certificate →
+                          </button>
+                        </div>
+                      ) : isBuyerViewer ? (
+                        <div className="space-y-3.5 text-xs">
+                          <StellarNetworkAlert />
+
+                          {(activeQuotation.status === 'SENT' ||
+                            activeQuotation.status === 'DRAFT') && (
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => void handleBuyerAcceptOffer()}
+                              className="w-full rounded-full bg-white text-black py-3 px-4 text-xs font-medium hover:bg-[#E5E5E5] cursor-pointer disabled:opacity-50"
+                            >
+                              {submitting
+                                ? 'Accepting...'
+                                : 'Accept Quotation to Enable Payment'}
+                            </button>
+                          )}
+
+                          {activeQuotation.status === 'ACCEPTED' && (
+                            <>
+                              {!connected ? (
+                                <div className="border border-[#222222] bg-black rounded-xl p-4 space-y-3">
+                                  <p className="text-[#CCCCCC] leading-relaxed">
+                                    Connect Freighter on Stellar Testnet to authorize Digital Certificate &amp; pay{' '}
+                                    <span className="text-white font-mono">
+                                      {formatUsdc(quotationBreakdown.totalPayment)}{' '}
+                                      {quotationBreakdown.currency}
+                                    </span>
+                                    .
+                                  </p>
+                                  <button
+                                    type="button"
+                                    disabled={connecting}
+                                    onClick={() => void connectWallet().catch(() => {})}
+                                    className="w-full rounded-full bg-white text-black py-2.5 text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-[#E5E5E5] cursor-pointer"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5" />
+                                    <span>{connecting ? 'Connecting...' : 'Connect Freighter'}</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="border border-[#222222] bg-black rounded-xl p-3.5 space-y-2 text-[11px]">
+                                    <div className="flex justify-between">
+                                      <span className="text-[#737373]">Buyer Wallet</span>
+                                      <span className="font-mono text-white">
+                                        {shortenStellarKey(address)}
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span className="text-[#737373]">Balance</span>
+                                      <span
+                                        className={`font-mono ${
+                                          insufficientBalance || accountNeedsFunding
+                                            ? 'text-[#F59E0B]'
+                                            : 'text-[#10B981]'
+                                        }`}
+                                      >
+                                        {accountNeedsFunding
+                                          ? 'Unfunded (Testnet)'
+                                          : xlmBalance
+                                            ? `${xlmBalance} XLM`
+                                            : 'Syncing...'}
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span className="text-[#737373]">Priority Fee p90</span>
+                                      <span className="font-mono text-[#CCCCCC]">
+                                        {prefetchedFeeStroops} stroops
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {escrowNeedsFunding && (
+                                    <div className="border border-red-800/70 bg-red-950/35 rounded-xl p-3 space-y-2 text-[11px] text-red-200">
+                                      <p>
+                                        Platform escrow wallet needs Testnet Friendbot funding.
+                                      </p>
+                                      <button
+                                        type="button"
+                                        disabled={fundingEscrow}
+                                        onClick={() => void handleFundEscrow()}
+                                        className="rounded-full bg-white text-black px-3.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                                      >
+                                        {fundingEscrow ? 'Funding...' : 'Activate via Friendbot'}
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {/* Authorize Trustline */}
+                                  <div className="border border-[#222222] bg-black rounded-xl p-3.5 flex items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-[10px] uppercase tracking-wider text-[#737373]">
+                                        SEP-41 Certificate Asset
+                                      </p>
+                                      <p className="text-xs font-mono text-white">{assetCode}</p>
+                                    </div>
+                                    {trustlineReady ? (
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/60 text-[10px] font-mono text-[#10B981]">
+                                        <ShieldCheck className="w-3 h-3" />
+                                        <span>Ready</span>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          isBusy ||
+                                          isWrongNetwork ||
+                                          checkingTrustline ||
+                                          escrowCheckPending ||
+                                          escrowNeedsFunding ||
+                                          accountNeedsFunding
+                                        }
+                                        onClick={() => void handleAuthorizeTrustline()}
+                                        className="rounded-full border border-white px-3.5 py-1.5 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer disabled:opacity-40"
+                                      >
+                                        {trustlineStage !== 'IDLE'
+                                          ? 'Authorizing...'
+                                          : checkingTrustline
+                                            ? 'Checking...'
+                                            : 'Authorize Trustline'}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {checkoutStep !== 'IDLE' && (
+                                    <p className="text-[11px] font-mono text-[#10B981] text-center">
+                                      {getInlinePaymentCopy(checkoutStep)}
+                                    </p>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isBusy ||
+                                      isWrongNetwork ||
+                                      insufficientBalance ||
+                                      accountNeedsFunding ||
+                                      escrowCheckPending ||
+                                      escrowNeedsFunding
+                                    }
+                                    onClick={() => void handlePayWithFreighter()}
+                                    className="w-full rounded-full bg-white text-black py-3.5 px-5 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-40"
+                                  >
+                                    {checkoutStep !== 'IDLE'
+                                      ? getInlinePaymentCopy(checkoutStep)
+                                      : `Pay Total ${formatUsdc(quotationBreakdown.totalPayment)} ${quotationBreakdown.currency} with Freighter`}
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-4 text-xs">
+                          <div className="border border-[#222222] bg-black rounded-xl p-4 space-y-2">
+                            <p className="text-[#CCCCCC] leading-relaxed">
+                              Awaiting Stellar Testnet payment from{' '}
+                              <span className="text-white font-medium">
+                                {activeQuotation.buyer.fullName}
+                              </span>{' '}
+                              ({activeQuotation.buyer.email}).
+                            </p>
+                            <p className="text-[11px] text-[#737373]">
+                              Once confirmed (~5s), ownership &amp; Digital Certificate transfer automatically.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-col gap-2.5">
+                            <button
+                              type="button"
+                              onClick={handleCopyQuotationLink}
+                              className="w-full rounded-full bg-white text-black py-3 px-4 text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-[#E5E5E5] cursor-pointer"
+                            >
+                              {copiedLink ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                                  <span>Copied Link</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy Quotation Link</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={refreshingStatus}
+                              onClick={() => void handleRefreshPaymentStatus()}
+                              className="w-full rounded-full border border-[#333333] py-2.5 px-4 text-xs text-[#CCCCCC] hover:text-white hover:border-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${refreshingStatus ? 'animate-spin' : ''}`}
+                              />
+                              <span>
+                                {refreshingStatus ? 'Checking Horizon...' : 'Refresh Payment Status'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ==================== STEP 4: SETTLEMENT & DIGITAL CERTIFICATE ==================== */}
+              {step === 4 && activeQuotation && quotationBreakdown && (
+                <div className="mt-6 space-y-6">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.22em] text-[#737373]">
+                      SETTLEMENT
+                    </p>
+                    <h3 className="text-xl font-light text-white mt-1">
+                      {activeQuotation.settlementMode === 'MANAGED'
+                        ? 'Managed Settlement'
+                        : 'Immediate Settlement'}
+                    </h3>
+                    <p className="text-xs text-[#888888] mt-1">
+                      {activeQuotation.settlementMode === 'MANAGED'
+                        ? 'Digital Certificate transferred instantaneously; escrow proceeds follow Managed Settlement distribution.'
+                        : 'Atomic Soroban split payout and SEP-41 Digital Certificate committed on Stellar Testnet.'}
+                    </p>
+                  </div>
+
+                  {/* Payout Breakdown Box */}
+                  <div className="bg-[#0D0D0D] border border-[#262626] rounded-2xl p-5 space-y-3 text-xs">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#888888] pb-2 border-b border-[#1E1E1E]">
+                      Contract Payout Distribution Breakdown
+                    </p>
+
+                    <dl className="space-y-2.5 font-mono">
+                      <div className="flex items-center justify-between">
+                        <dt className="font-sans text-[#CCCCCC]">
+                          Seller / Artist Share ({quotationBreakdown.sellerSplitPct.toFixed(0)}%)
+                        </dt>
+                        <dd className="text-white">
+                          {formatUsdc(quotationBreakdown.netSellerProceeds)}{' '}
+                          {quotationBreakdown.currency}
+                        </dd>
+                      </div>
+
+                      {quotationBreakdown.shippingFee > 0 && (
+                        <div className="flex items-center justify-between">
+                          <dt className="font-sans text-[#CCCCCC]">
+                            Shipment Fee (
+                            {quotationBreakdown.shippingFeeRecipient === 'PLATFORM'
+                              ? 'Handled by Tove Heritage'
+                              : 'Allocated to Seller'}
+                            )
+                          </dt>
+                          <dd className="text-[#E5E5E5]">
+                            {formatUsdc(quotationBreakdown.shippingFee)}{' '}
+                            {quotationBreakdown.currency}
+                          </dd>
+                        </div>
+                      )}
+
+                      {quotationBreakdown.isGalleryCollab && (
+                        <div className="flex items-center justify-between">
+                          <dt className="font-sans text-[#CCCCCC]">
+                            Gallery Share · {activeQuotation.galleryName || 'Partner'} (
+                            {quotationBreakdown.gallerySplitPct.toFixed(0)}%)
+                          </dt>
+                          <dd className="text-[#10B981]">
+                            {formatUsdc(quotationBreakdown.netGalleryProceeds)}{' '}
+                            {quotationBreakdown.currency}
+                          </dd>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between">
+                        <dt className="font-sans text-[#A3A3A3]">
+                          Artist Royalty ({quotationBreakdown.artistRoyaltyPercent.toFixed(2)}%)
+                        </dt>
+                        <dd className="text-[#E5E5E5]">
+                          {formatUsdc(quotationBreakdown.artistRoyaltyAmount)}{' '}
+                          {quotationBreakdown.currency}
+                        </dd>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <dt className="font-sans text-[#A3A3A3]">
+                          Collector Royalty ({quotationBreakdown.collectorRoyaltyPercent.toFixed(2)}%)
+                        </dt>
+                        <dd className="text-[#E5E5E5]">
+                          {formatUsdc(quotationBreakdown.collectorRoyaltyAmount)}{' '}
+                          {quotationBreakdown.currency}
+                        </dd>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <dt className="font-sans text-[#A3A3A3]">
+                          Platform Fee ({quotationBreakdown.platformFeePercent.toFixed(2)}%)
+                        </dt>
+                        <dd className="text-[#E5E5E5]">
+                          {formatUsdc(quotationBreakdown.platformFeeAmount)}{' '}
+                          {quotationBreakdown.currency}
+                        </dd>
+                      </div>
+
+                      <div className="pt-2.5 border-t border-[#1E1E1E] flex items-center justify-between text-sm">
+                        <dt className="font-sans font-medium text-white uppercase tracking-wider text-[11px]">
+                          Total Buyer Payment
+                        </dt>
+                        <dd className="text-white font-medium">
+                          {formatUsdc(quotationBreakdown.totalPayment)}{' '}
+                          {quotationBreakdown.currency}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  {/* Two Bottom Status Blocks */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* DIGITAL CERTIFICATE STATUS */}
+                    <div className="bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 space-y-3">
+                      <p className="text-[10px] uppercase tracking-[0.16em] text-[#737373]">
+                        DIGITAL CERTIFICATE STATUS
+                      </p>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/60 text-[10px] font-mono text-[#10B981] uppercase">
+                        <Award className="w-3.5 h-3.5" />
+                        <span>TRANSFERRED &amp; VERIFIED</span>
+                      </span>
+                      <p className="text-[11px] font-mono text-[#A3A3A3]">
+                        {activeQuotation.artwork.certificate?.certificateId || 'SEP-41 COA'} ·{' '}
+                        {activeQuotation.artwork.certificate?.tokenStandard || 'SEP-41'}
+                      </p>
+                      {certTxExplorer && (
+                        <a
+                          href={certTxExplorer}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[11px] text-[#10B981] underline underline-offset-4 hover:text-white"
+                        >
+                          <span>Verify on Stellar Explorer</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+
+                    {/* CURRENT DISTRIBUTION STATUS */}
+                    <div className="bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 space-y-3">
+                      <p className="text-[10px] uppercase tracking-[0.16em] text-[#737373]">
+                        CURRENT DISTRIBUTION STATUS
+                      </p>
+                      {activeTx?.settlementStatus === 'SETTLED' ||
+                      activeTx?.settlementStatus === 'SUCCEEDED' ? (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/60 text-[10px] font-mono text-[#10B981] uppercase">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Settled On-Chain</span>
+                          </span>
+                          <p className="text-[11px] text-[#A3A3A3]">
+                            Proceeds &amp; royalties distributed across all Stellar destinations.
+                          </p>
+                          {settlementTxExplorer && (
+                            <a
+                              href={settlementTxExplorer}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[11px] text-[#10B981] underline underline-offset-4 hover:text-white"
+                            >
+                              <span>View Settlement Tx</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </>
+                      ) : activeTx?.settlementStatus === 'FAILED_RETRYABLE' ? (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[10px] font-mono text-[#F59E0B] uppercase">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>Retryable Recovery</span>
+                          </span>
+                          <p className="text-[11px] font-mono text-amber-200/90">
+                            {activeTx.blockchainErrorLog || 'Queued for Backoffice retry.'}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[10px] font-mono text-[#F59E0B] uppercase">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
+                            <span>Pending</span>
+                          </span>
+                          <p className="text-[11px] text-[#A3A3A3]">
+                            Held safely in Tove Heritage Escrow for Backoffice managed release.
+                          </p>
+                        </>
+                      )}
+
+                      {isBackofficeViewer &&
+                        activeTx &&
+                        activeTx.settlementStatus !== 'SETTLED' &&
+                        activeTx.settlementStatus !== 'SUCCEEDED' && (
+                          <button
+                            type="button"
+                            disabled={releasingSettlement}
+                            onClick={() => void handleReleaseManagedSettlement()}
+                            className="w-full rounded-full bg-white text-black py-2 px-4 text-[11px] font-medium hover:bg-[#E5E5E5] cursor-pointer disabled:opacity-50"
+                          >
+                            {releasingSettlement
+                              ? 'Releasing Settlement...'
+                              : 'Release Managed Settlement'}
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              )}
+              </div>
+            </section>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+
+  return typeof document !== 'undefined' ? createPortal(modalTree, document.body) : modalTree
+}

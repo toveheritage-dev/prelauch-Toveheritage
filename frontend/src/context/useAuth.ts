@@ -1,0 +1,33 @@
+import { createContext, useContext } from 'react'
+import type { ApiUser } from '../types/api'
+
+export interface AuthContextValue {
+  user: ApiUser | null
+  isAuthenticated: boolean
+  loading: boolean
+  walletConnected: boolean
+  login: (email: string, password: string) => Promise<ApiUser>
+  register: (payload: {
+    email: string
+    password: string
+    fullName: string
+    country?: string
+    phoneNumber?: string
+    whatsappLink?: string
+  }) => Promise<ApiUser>
+  logout: () => void
+  refreshUser: () => Promise<ApiUser | null>
+  setUser: (user: ApiUser | null) => void
+  connectFreighterWallet: (customPublicKey?: string) => Promise<void>
+  disconnectFreighterWallet: () => void
+}
+
+export const AuthContext = createContext<AuthContextValue | null>(null)
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext)
+  if (!ctx) {
+    throw new Error('useAuth must be used within AuthProvider')
+  }
+  return ctx
+}

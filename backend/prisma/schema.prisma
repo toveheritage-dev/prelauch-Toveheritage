@@ -1,0 +1,381 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  COLLECTOR
+  BACKOFFICE
+}
+
+enum KycStatus {
+  NOT_SUBMITTED
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+  REQUIRES_REVISION
+}
+
+enum ArtworkOwnerType {
+  ARTIST
+  COLLECTOR
+}
+
+enum AskStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ArtworkStatus {
+  AVAILABLE
+  IN_NEGOTIATION
+  SOLD
+}
+
+enum CertificateStatus {
+  PENDING_ISSUANCE
+  PROCESSING
+  ISSUED
+  VERIFIED
+}
+
+enum QuotationCreatorRole {
+  COLLECTOR
+  BACKOFFICE
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  COMPLETED
+}
+
+enum OrderStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum PaymentStatus {
+  PENDING_PAYMENT
+  PAYMENT_SUBMITTED
+  PAYMENT_VERIFIED
+  PAYMENT_FAILED
+  REFUNDED
+}
+
+enum BlockchainStepStatus {
+  PENDING
+  SETTLED
+  SUCCEEDED
+  FAILED_RETRYABLE
+}
+
+enum SettlementMode {
+  IMMEDIATE
+  MANAGED
+}
+
+enum CustodyStatus {
+  WITH_ARTIST
+  TOVE_VAULT
+  WITH_COLLECTOR
+  ON_EXHIBITION
+}
+
+enum ShippingFeeRecipient {
+  SELLER
+  PLATFORM
+}
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  username         String?   @unique
+  memberCode       String?   @unique
+  passwordHash     String
+  fullName         String
+  profilePhoto     String?
+  role             UserRole  @default(COLLECTOR)
+  kycStatus        KycStatus @default(NOT_SUBMITTED)
+  kycDocumentUrl   String?
+  kycSelfieUrl     String?
+  kycRevisionNote  String?
+  phoneNumber      String?
+  whatsappLink     String?
+  country          String?
+  stellarPublicKey String?   @unique
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  ownedArtworks     Artwork[]          @relation("ArtworkOwner")
+  buyerQuotations   Quotation[]        @relation("BuyerQuotations")
+  sellerQuotations  Quotation[]        @relation("SellerQuotations")
+  ownershipRecords  OwnershipHistory[]
+  askRequests       AskLog[]           @relation("AskRequester")
+  askReceived       AskLog[]           @relation("AskOwnerCollector")
+  activityLogs      ActivityLog[]
+
+  @@index([role, kycStatus])
+}
+
+model ArtistProfile {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  discipline       String?
+  bio              String
+  artistStatement  String?
+  portraitUrl      String
+  bannerUrl        String?
+  contactInfo      String?
+  whatsappLink     String?
+  contactNumber    String?
+  stellarPublicKey String?
+  curatorName      String
+  curatorPhotoUrl  String
+  curatorQuote     String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  artworks         Artwork[]
+  sellerQuotations Quotation[] @relation("SellerArtistQuotations")
+  askReceived      AskLog[]    @relation("AskOwnerArtist")
+}
+
+model Artwork {
+  id                     String           @id @default(cuid())
+  artistId               String
+  currentOwnerType       ArtworkOwnerType @default(ARTIST)
+  currentOwnerId         String?
+  title                  String
+  medium                 String
+  year                   Int
+  dimension              String
+  uniqueness             String
+  artMovement            String
+  priceUsdc              Decimal          @db.Decimal(18, 2)
+  imageUrl               String
+  storyText              String
+  detailImages           Json             @default("[]")
+  askStatus              AskStatus        @default(ACTIVE)
+  isLockedForTransaction Boolean          @default(false)
+  status                 ArtworkStatus    @default(AVAILABLE)
+  custodyStatus          CustodyStatus    @default(WITH_ARTIST)
+  currentLocation        String?
+  lastAcquiredAt         DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  artist           ArtistProfile       @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  currentOwner     User?               @relation("ArtworkOwner", fields: [currentOwnerId], references: [id])
+  certificate      DigitalCertificate?
+  quotations       Quotation[]
+  ownershipHistory OwnershipHistory[]
+  askLogs          AskLog[]
+
+  @@index([artistId, status])
+  @@index([currentOwnerId])
+  @@index([currentOwnerId, currentOwnerType])
+  @@index([askStatus, isLockedForTransaction])
+  @@index([custodyStatus])
+}
+
+model DigitalCertificate {
+  id                        String            @id @default(cuid())
+  artworkId                 String            @unique
+  certificateId             String            @unique
+  artworkTitleSnapshot      String?
+  artistNameSnapshot        String?
+  currentOwnerNameSnapshot  String?
+  previousOwnerNameSnapshot String?
+  transactionId             String?
+  ownershipTransferDate     DateTime?
+  tokenStandard             String            @default("SEP-41")
+  network                   String            @default("Stellar Testnet")
+  contractAddress           String
+  tokenId                   String
+  mintTxHash                String?           @unique
+  issueDate                 DateTime?
+  verifiedAt                DateTime?
+  issuer                    String            @default("Tove Heritage")
+  status                    CertificateStatus @default(PENDING_ISSUANCE)
+  createdAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
+
+  artwork Artwork @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+}
+
+model Quotation {
+  id                      String               @id @default(cuid())
+  quotationCode           String               @unique
+  artworkId               String
+  buyerId                 String
+  sellerId                String?
+  sellerArtistId          String?
+  sellerWalletAddress     String
+  createdByRole           QuotationCreatorRole
+  status                  QuotationStatus      @default(DRAFT)
+  agreedPrice             Decimal              @db.Decimal(18, 2)
+  shippingFee             Decimal              @default(0) @db.Decimal(18, 2)
+  shippingFeeRecipient    ShippingFeeRecipient @default(SELLER)
+  currency                String               @default("XLM")
+  artistRoyaltyPercent    Decimal              @default(0) @db.Decimal(5, 2)
+  artistRoyaltyAmount     Decimal              @default(0) @db.Decimal(18, 2)
+  collectorRoyaltyPercent Decimal              @default(0) @db.Decimal(5, 2)
+  collectorRoyaltyAmount  Decimal              @default(0) @db.Decimal(18, 2)
+  platformFeePercent      Decimal              @default(10) @db.Decimal(5, 2)
+  applicableFees          Decimal              @default(0) @db.Decimal(18, 2)
+  estimatedGasFee         Decimal              @default(0.0005) @db.Decimal(18, 6)
+  totalPayment            Decimal              @db.Decimal(18, 2)
+  breakdownSnapshot       Json?
+  isGalleryCollab         Boolean              @default(false)
+  galleryName             String?
+  galleryWalletAddress    String?
+  sellerSplitPct          Decimal              @default(100) @db.Decimal(5, 2)
+  gallerySplitPct         Decimal              @default(0) @db.Decimal(5, 2)
+  settlementMode          SettlementMode       @default(IMMEDIATE)
+  quotationDate           DateTime             @default(now())
+  expirationDate          DateTime
+  additionalTerms         String?
+  notes                   String?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  artwork      Artwork        @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  buyer        User           @relation("BuyerQuotations", fields: [buyerId], references: [id])
+  seller       User?          @relation("SellerQuotations", fields: [sellerId], references: [id])
+  sellerArtist ArtistProfile? @relation("SellerArtistQuotations", fields: [sellerArtistId], references: [id])
+  transaction  Transaction?
+
+  @@index([buyerId, status])
+  @@index([sellerId, status])
+  @@index([sellerArtistId, status])
+  @@index([artworkId, status])
+  @@index([quotationCode])
+}
+
+model OwnershipHistory {
+  id                    String    @id @default(cuid())
+  artworkId             String
+  ownerId               String
+  collectorPosition     Int
+  previousOwnerLabel    String?
+  fromOwnerName         String?
+  toOwnerName           String?
+  collectorSequence     String?
+  orderId               String?
+  agreedPrice           Decimal?  @db.Decimal(18, 2)
+  currency              String?   @default("XLM")
+  certificateTxHash     String?
+  transferredAt         DateTime?
+  transactionId         String?
+  baseRoyaltyPercent    Decimal   @db.Decimal(5, 2)
+  currentRoyaltyPercent Decimal   @db.Decimal(5, 2)
+  reductionPercent      Decimal   @db.Decimal(5, 2)
+  acquiredAt            DateTime  @default(now())
+
+  artwork Artwork @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  owner   User    @relation(fields: [ownerId], references: [id])
+
+  @@unique([artworkId, collectorPosition])
+  @@index([ownerId])
+}
+
+model Transaction {
+  id                        String               @id @default(cuid())
+  orderId                   String               @unique
+  quotationId               String               @unique
+  buyerWallet               String
+  thEscrowWallet            String
+  sellerWallet              String
+  agreedPrice               Decimal              @db.Decimal(18, 2)
+  shippingFee               Decimal              @default(0) @db.Decimal(18, 2)
+  shippingFeeRecipient      ShippingFeeRecipient @default(SELLER)
+  artistRoyaltyPercent      Decimal              @default(0) @db.Decimal(5, 2)
+  artistRoyaltyAmount       Decimal              @default(0) @db.Decimal(18, 2)
+  collectorRoyaltyPercent   Decimal              @default(0) @db.Decimal(5, 2)
+  collectorRoyaltyAmount    Decimal              @default(0) @db.Decimal(18, 2)
+  platformFeePercent        Decimal              @default(10) @db.Decimal(5, 2)
+  applicableFees            Decimal              @default(0) @db.Decimal(18, 2)
+  estimatedGasFee           Decimal              @default(0.0005) @db.Decimal(18, 6)
+  totalAmount               Decimal              @db.Decimal(18, 2)
+  currency                  String               @default("XLM")
+  stellarTxHash             String?              @unique
+  orderStatus               OrderStatus          @default(PENDING)
+  paymentStatus             PaymentStatus        @default(PENDING_PAYMENT)
+  settlementStatus          BlockchainStepStatus @default(PENDING)
+  settlementTxHash          String?              @unique
+  certificateDeliveryStatus BlockchainStepStatus @default(PENDING)
+  certificateTxHash         String?              @unique
+  completedAt               DateTime?
+  settlementMode            SettlementMode       @default(IMMEDIATE)
+  isGalleryCollab           Boolean              @default(false)
+  galleryName               String?
+  galleryWallet             String?
+  sellerSplitPct            Decimal              @default(100) @db.Decimal(5, 2)
+  gallerySplitPct           Decimal              @default(0) @db.Decimal(5, 2)
+  sellerNetAmount           Decimal              @default(0) @db.Decimal(18, 2)
+  galleryNetAmount          Decimal              @default(0) @db.Decimal(18, 2)
+  blockchainErrorLog        String?
+  royaltyBreakdown          Json
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+
+  quotation Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId])
+  @@index([stellarTxHash])
+  @@index([settlementTxHash])
+  @@index([paymentStatus, orderStatus])
+  @@index([settlementStatus, certificateDeliveryStatus])
+}
+
+model AskLog {
+  id               String           @id @default(cuid())
+  artworkId        String
+  requesterId      String
+  ownerType        ArtworkOwnerType
+  ownerCollectorId String?
+  ownerArtistId    String?
+  contactChannel   String           @default("WHATSAPP")
+  contactTarget    String
+  prefilledMessage String
+  status           String           @default("REDIRECTED")
+  createdAt        DateTime         @default(now())
+
+  artwork        Artwork        @relation(fields: [artworkId], references: [id], onDelete: Cascade)
+  requester      User           @relation("AskRequester", fields: [requesterId], references: [id])
+  ownerCollector User?          @relation("AskOwnerCollector", fields: [ownerCollectorId], references: [id])
+  ownerArtist    ArtistProfile? @relation("AskOwnerArtist", fields: [ownerArtistId], references: [id])
+
+  @@index([artworkId, createdAt])
+  @@index([requesterId])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorRole  String?
+  actorName  String?
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, createdAt])
+  @@index([action, createdAt])
+}
