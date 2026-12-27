@@ -4,12 +4,11 @@ import { createHorizonServer, resolvePriorityFeeStroops } from './services/stell
 import { prisma } from './utils/prisma'
 
 const app = createApp()
-const host = env.NODE_ENV === 'production' ? '127.0.0.1' : undefined
+const host = env.HOST || '0.0.0.0'
 
-const server = app.listen(env.PORT, host ?? '0.0.0.0', () => {
-  const displayHost = host ?? 'localhost'
+const server = app.listen(env.PORT, host, () => {
   console.log(
-    `[Tove Heritage Backend] Listening on http://${displayHost}:${env.PORT} (${env.NODE_ENV}, Stellar=${env.STELLAR_NETWORK})`
+    `[Tove Heritage Backend] Listening on http://${host}:${env.PORT} (${env.NODE_ENV}, Stellar=${env.STELLAR_NETWORK})`
   )
 
   // Pre-warm Supabase connection pool & Horizon TLS/fee cache in background so initial requests are fast

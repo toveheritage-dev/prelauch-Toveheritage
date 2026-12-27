@@ -6,6 +6,7 @@ dotenv.config()
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  HOST: z.string().trim().optional(),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z
     .string()
@@ -46,6 +47,7 @@ if (!parsed.success) {
 
 export const env = {
   ...parsed.data,
+  HOST: parsed.data.HOST || '0.0.0.0',
   STELLAR_HORIZON_URL:
     parsed.data.STELLAR_HORIZON_URL ||
     (parsed.data.STELLAR_NETWORK === 'PUBLIC'
