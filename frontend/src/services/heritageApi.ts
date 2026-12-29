@@ -230,6 +230,7 @@ export const quotationsApi = {
     expirationDate?: string
     additionalTerms?: string
     notes?: string
+    status?: 'DRAFT' | 'SENT'
     sendImmediately?: boolean
   }) => api.post<ApiQuotation>('/quotations', payload),
 
@@ -250,6 +251,7 @@ export const quotationsApi = {
     expirationDate?: string
     additionalTerms?: string
     notes?: string
+    status?: 'DRAFT' | 'SENT'
     sendImmediately?: boolean
   }) => api.post<ApiQuotation>('/quotations/collector', payload),
 
@@ -271,6 +273,7 @@ export const quotationsApi = {
     expirationDate?: string
     additionalTerms?: string
     notes?: string
+    status?: 'DRAFT' | 'SENT'
     sendImmediately?: boolean
   }) => api.post<ApiQuotation>('/quotations/backoffice', payload),
 
@@ -278,6 +281,9 @@ export const quotationsApi = {
     quotationId: string,
     payload: {
       action: 'SEND' | 'CANCEL' | 'UPDATE_DRAFT'
+      artworkId?: string
+      buyerId?: string
+      buyerEmail?: string
       agreedPrice?: number
       shippingFee?: number
       shippingFeeRecipient?: ShippingFeeRecipient
@@ -287,6 +293,9 @@ export const quotationsApi = {
       notes?: string
     }
   ) => api.patch<ApiQuotation>(`/quotations/${quotationId}/manage`, payload),
+
+  deleteDraft: (quotationId: string) =>
+    api.delete<{ deleted: boolean; id: string }>(`/quotations/${quotationId}`),
 
   respond: (
     quotationId: string,

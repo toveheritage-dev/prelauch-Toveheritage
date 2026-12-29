@@ -124,7 +124,7 @@ export default function ArtistsPage() {
   return (
     <div ref={containerRef} className="bg-black text-white min-h-screen">
       {/* Section 1: INTRODUCE OUR ARTIST (strictly 3-column Canva 5.png layout) */}
-      <section className="pt-32 md:pt-40 pb-24 md:pb-32 px-6 md:px-12 max-w-[1280px] mx-auto">
+      <section className="pt-20 sm:pt-32 md:pt-40 pb-28 md:pb-32 px-6 md:px-12 max-w-[1280px] mx-auto">
         <h1 className="text-sm sm:text-base md:text-[18px] font-light tracking-[0.14em] uppercase text-[#E5E5E5] text-center mb-12 md:mb-16">
           INTRODUCE OUR ARTIST
         </h1>
@@ -207,7 +207,7 @@ export default function ArtistsPage() {
                 </Link>
               </div>
 
-              <div className="panel-cta absolute bottom-8 md:bottom-12 left-1/2 -translate-x-1/2 z-10">
+              <div className="panel-cta absolute bottom-24 md:bottom-12 left-1/2 -translate-x-1/2 z-10">
                 <EditorialLink
                   to={`/artists/${artist.slug}`}
                   onMouseEnter={() => prefetchArtist(artist.slug)}

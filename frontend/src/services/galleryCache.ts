@@ -583,6 +583,22 @@ export function applyOptimisticQuotation(
   return nextSnapshot
 }
 
+export function removeOptimisticQuotation(
+  userId: string,
+  quotationId: string
+): DashboardSnapshot | null {
+  const current = dashboardByUser.get(userId)
+  if (!current) return null
+
+  const nextSnapshot: DashboardSnapshot = {
+    ...current,
+    quotations: current.quotations.filter((q) => q.id !== quotationId),
+    updatedAt: Date.now(),
+  }
+  dashboardByUser.set(userId, nextSnapshot)
+  return nextSnapshot
+}
+
 export function invalidateGalleryCache(): void {
   artistsFetchedAt = 0
   artworksFetchedAt = 0

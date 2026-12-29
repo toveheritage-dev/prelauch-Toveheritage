@@ -3,7 +3,7 @@ import ToveMonogram from './ToveMonogram'
 
 export default function Footer() {
   return (
-    <footer className="w-full bg-white text-black pt-10 pb-24 md:py-12 flex items-center justify-center border-t border-[#E5E5E5]">
+    <footer className="w-full bg-white text-black pt-10 pb-28 md:py-12 flex items-center justify-center border-t border-[#E5E5E5]">
       <Link
         to="/"
         onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}

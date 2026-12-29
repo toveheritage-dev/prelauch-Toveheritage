@@ -36,7 +36,7 @@ export default function ContactPage() {
         : 'COMPLETE KYC'
 
   return (
-    <div className="bg-black text-white min-h-screen pt-32 md:pt-40 pb-28">
+    <div className="bg-black text-white min-h-screen pt-16 md:pt-40 pb-28">
       <div className="max-w-[1160px] mx-auto px-6 md:px-12 grid grid-cols-1 lg:grid-cols-12 gap-14 lg:gap-20 items-start">
         <div className="lg:col-span-5 space-y-8">
           <div>

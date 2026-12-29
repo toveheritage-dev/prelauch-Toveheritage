@@ -264,7 +264,7 @@ export default function HomePage() {
   return (
     <div ref={containerRef} className="bg-black text-white min-h-screen">
       {/* Section 1: Hero — WELCOME / .BECOME THE FIRST COLLECTOR */}
-      <section className="pt-44 sm:pt-52 md:pt-60 px-6 md:px-14 max-w-[1200px] mx-auto overflow-x-clip">
+      <section className="pt-20 sm:pt-40 md:pt-60 px-6 md:px-14 max-w-[1200px] mx-auto overflow-x-clip">
         <div className="max-w-[900px] mx-auto">
           <h1 className="text-3xl sm:text-4xl md:text-[42px] font-light tracking-[0.06em] uppercase text-white leading-tight">
             WELCOME
@@ -380,7 +380,7 @@ export default function HomePage() {
                 </Link>
               </div>
 
-              <div className="showcase-cta absolute bottom-10 md:bottom-14 left-1/2 -translate-x-1/2 z-10">
+              <div className="showcase-cta absolute bottom-24 md:bottom-14 left-1/2 -translate-x-1/2 z-10">
                 <EditorialLink
                   to={`/artists/${artist.slug}`}
                   onMouseEnter={() => prefetchArtist(artist.slug)}

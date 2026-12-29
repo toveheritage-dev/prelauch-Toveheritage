@@ -10,7 +10,6 @@ import {
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle,
   Award,
   Camera,
   Check,
@@ -23,11 +22,16 @@ import {
   LayoutGrid,
   List,
   Lock,
+  LogOut,
   Menu,
+  Pencil,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
+  Trash2,
   Upload,
+  UserCog,
   Wallet,
   X,
 } from 'lucide-react'
@@ -46,6 +50,7 @@ import {
   getCachedDashboard,
   invalidateAndRefetchOwnershipCaches,
   prefetchArtwork,
+  removeOptimisticQuotation,
 } from '../services/galleryCache'
 import {
   collectorApi,
@@ -57,11 +62,9 @@ import type {
   ApiArtwork,
   ApiPortfolioResponse,
   ApiQuotation,
-  ApiQuotationBreakdown,
   ApiTransaction,
   ApiUser,
   QuotationStatus,
-  ShippingFeeRecipient,
 } from '../types/api'
 import {
   formatShortDate,
@@ -74,10 +77,10 @@ import CertificateModal from '../components/CertificateModal'
 import StellarPaymentModal from '../components/StellarPaymentModal'
 import QuotationFlowModal from '../components/QuotationFlowModal'
 import QuotationBreakdownTable from '../components/QuotationBreakdownTable'
-import {
-  extractBreakdownFromQuotation,
-  fromContractBreakdown,
-} from '../utils/quotationBreakdown'
+import MobileDynamicIsland, {
+  type DynamicIslandNavItem,
+} from '../components/MobileDynamicIsland'
+import { extractBreakdownFromQuotation } from '../utils/quotationBreakdown'
 
 export type DashboardTab = 'galleries' | 'wallet' | 'entitlement' | 'quotation' | 'profile'
 
@@ -163,6 +166,8 @@ function getQuotationBadgeClass(status: QuotationStatus): string {
       return 'border-emerald-700/60 bg-emerald-950/60 text-emerald-300'
     case 'SENT':
       return 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+    case 'DRAFT':
+      return 'border-dashed border-[#555555] bg-[#111111] text-[#E5E5E5]'
     case 'REJECTED':
     case 'CANCELLED':
     case 'EXPIRED':
@@ -172,9 +177,14 @@ function getQuotationBadgeClass(status: QuotationStatus): string {
   }
 }
 
-function defaultFutureDateInput(days = 14): string {
-  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000)
-  return dt.toISOString().slice(0, 10)
+function getOutgoingSortRank(q: ApiQuotation): number {
+  if (q.status === 'DRAFT') return 0
+  if (q.status === 'SENT') return 1
+  if (q.status === 'ACCEPTED') return 2
+  if (q.status === 'COMPLETED' || q.transaction?.paymentStatus === 'PAYMENT_VERIFIED') {
+    return 3
+  }
+  return 4
 }
 
 export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPageProps) {
@@ -260,20 +270,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
   // Quotation split sub-tabs (PRD §6)
   const [quoteSubTab, setQuoteSubTab] = useState<'incoming' | 'outgoing'>('incoming')
-  const [createForm, setCreateForm] = useState({
-    artworkId: '',
-    buyerEmail: '',
-    agreedPrice: '',
-    shippingFee: '',
-    shippingFeeRecipient: 'SELLER' as ShippingFeeRecipient,
-    currency: 'XLM' as 'XLM' | 'USDC',
-    expirationDate: defaultFutureDateInput(14),
-    additionalTerms: 'Stellar Testnet atomic settlement & SEP-41 Digital Certificate transfer.',
-    sendImmediately: true,
-  })
-  const [createBreakdown, setCreateBreakdown] = useState<ApiQuotationBreakdown | null>(null)
-  const [loadingCreateBreakdown, setLoadingCreateBreakdown] = useState(false)
+  const [outgoingFilter, setOutgoingFilter] = useState<
+    'ALL' | 'DRAFT' | 'ONGOING' | 'CLOSED'
+  >('ALL')
   const [busyQuotation, setBusyQuotation] = useState(false)
+  const [busyQuotationId, setBusyQuotationId] = useState<string | null>(null)
 
   // Pay with Stellar modal & Split-Modal Quotation Flow
   const [payModalQuotation, setPayModalQuotation] = useState<ApiQuotation | null>(null)
@@ -281,6 +282,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     isOpen: boolean
     initialArtwork?: ApiArtwork | null
     initialQuotation?: ApiQuotation | null
+    initialMode?: 'create' | 'edit-draft' | 'view'
   }>({ isOpen: false })
   const [trustlineBusyId, setTrustlineBusyId] = useState<string | null>(null)
   const [askBusyId, setAskBusyId] = useState<string | null>(null)
@@ -547,7 +549,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   }, [userId, applyDashboardSnapshot])
 
   const incomingQuotations = useMemo(
-    () => quotations.filter((q) => q.buyerId === userId),
+    () => quotations.filter((q) => q.buyerId === userId && q.status !== 'DRAFT'),
     [quotations, userId]
   )
 
@@ -581,60 +583,44 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     user?.role === 'BACKOFFICE' ||
     (user?.role === 'COLLECTOR' && portfolioData.ownedArtworks.length > 0)
   const effectiveQuoteSubTab = canCreateQuotation ? quoteSubTab : 'incoming'
-  const numericShippingFee =
-    createForm.shippingFee.trim() === '' ||
-    !Number.isFinite(Number(createForm.shippingFee)) ||
-    Number(createForm.shippingFee) < 0
-      ? 0
-      : Number(createForm.shippingFee)
 
-  useEffect(() => {
-    const numericPrice = Number(createForm.agreedPrice)
-    if (
-      !canCreateQuotation ||
-      activeTab !== 'quotation' ||
-      effectiveQuoteSubTab !== 'outgoing' ||
-      !createForm.artworkId ||
-      !Number.isFinite(numericPrice) ||
-      numericPrice <= 0
-    ) {
-      return
-    }
-    let active = true
-    const timer = window.setTimeout(() => {
-      setLoadingCreateBreakdown(true)
-      void quotationsApi
-        .previewBreakdown({
-          artworkId: createForm.artworkId,
-          agreedPrice: numericPrice,
-          shippingFee: numericShippingFee,
-          shippingFeeRecipient: createForm.shippingFeeRecipient,
-          currency: createForm.currency,
-        })
-        .then((res) => {
-          if (active) setCreateBreakdown(res)
-        })
-        .catch(() => {
-          if (active) setCreateBreakdown(null)
-        })
-        .finally(() => {
-          if (active) setLoadingCreateBreakdown(false)
-        })
-    }, 180)
-    return () => {
-      active = false
-      window.clearTimeout(timer)
-    }
-  }, [
-    canCreateQuotation,
-    activeTab,
-    effectiveQuoteSubTab,
-    createForm.artworkId,
-    createForm.agreedPrice,
-    numericShippingFee,
-    createForm.shippingFeeRecipient,
-    createForm.currency,
-  ])
+  const outgoingSummary = useMemo(() => {
+    const drafts = outgoingQuotations.filter((q) => q.status === 'DRAFT').length
+    const ongoing = outgoingQuotations.filter(
+      (q) =>
+        (q.status === 'SENT' || q.status === 'ACCEPTED') &&
+        q.transaction?.paymentStatus !== 'PAYMENT_VERIFIED'
+    ).length
+    const closed = outgoingQuotations.length - drafts - ongoing
+    return { drafts, ongoing, closed }
+  }, [outgoingQuotations])
+
+  const visibleOutgoingQuotations = useMemo(() => {
+    const filtered = outgoingQuotations.filter((q) => {
+      if (outgoingFilter === 'DRAFT') return q.status === 'DRAFT'
+      if (outgoingFilter === 'ONGOING') {
+        return (
+          (q.status === 'SENT' || q.status === 'ACCEPTED') &&
+          q.transaction?.paymentStatus !== 'PAYMENT_VERIFIED'
+        )
+      }
+      if (outgoingFilter === 'CLOSED') {
+        return (
+          q.status === 'COMPLETED' ||
+          q.status === 'CANCELLED' ||
+          q.status === 'REJECTED' ||
+          q.status === 'EXPIRED' ||
+          q.transaction?.paymentStatus === 'PAYMENT_VERIFIED'
+        )
+      }
+      return true
+    })
+    return [...filtered].sort((a, b) => {
+      const rankDiff = getOutgoingSortRank(a) - getOutgoingSortRank(b)
+      if (rankDiff !== 0) return rankDiff
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    })
+  }, [outgoingQuotations, outgoingFilter])
 
   const artistOptions = useMemo(() => {
     const names = new Set<string>()
@@ -744,63 +730,21 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     }
   }
 
-  const handleCreateCollectorQuotation = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!canCreateQuotation) {
-      setApiError('Only verified Collectors who own the artwork or Backoffice admins can create quotations.')
-      return
-    }
-    if (!createForm.artworkId || !createForm.buyerEmail.trim()) {
-      setApiError('Please select one of your unlocked artworks and specify buyer email.')
-      return
-    }
-    setBusyQuotation(true)
-    setApiError(null)
-    setActionNotice(null)
-    try {
-      const created = await quotationsApi.createByCollector({
-        artworkId: createForm.artworkId,
-        buyerEmail: createForm.buyerEmail.trim(),
-        agreedPrice: Number(createForm.agreedPrice),
-        shippingFee: numericShippingFee,
-        shippingFeeRecipient: createForm.shippingFeeRecipient,
-        currency: createForm.currency,
-        expirationDate: new Date(`${createForm.expirationDate}T23:59:59Z`).toISOString(),
-        additionalTerms: createForm.additionalTerms.trim() || undefined,
-        sendImmediately: createForm.sendImmediately,
-      })
-      setActionNotice(`Created Quotation ${created.quotationCode} (${created.status}).`)
-      setCreateForm((f) => ({
-        ...f,
-        buyerEmail: '',
-        agreedPrice: '',
-        shippingFee: '',
-        shippingFeeRecipient: 'SELLER',
-      }))
-      setCreateBreakdown(null)
-      const snap = userId ? applyOptimisticQuotation(userId, created) : null
-      if (snap) {
-        applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
-      } else {
-        setQuotations((prev) => [created, ...prev.filter((q) => q.id !== created.id)])
-      }
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Failed to create quotation')
-    } finally {
-      setBusyQuotation(false)
-    }
-  }
-
   const handleManageOutgoingQuotation = async (
     quotationId: string,
     action: 'SEND' | 'CANCEL'
   ) => {
     setBusyQuotation(true)
+    setBusyQuotationId(quotationId)
     setApiError(null)
     setActionNotice(null)
     try {
       const updated = await quotationsApi.manage(quotationId, { action })
-      setActionNotice(`Quotation ${updated.quotationCode} updated to ${updated.status}.`)
+      setActionNotice(
+        action === 'SEND'
+          ? `Quotation ${updated.quotationCode} sent to ${updated.buyer.email}.`
+          : `Quotation ${updated.quotationCode} updated to ${updated.status}.`
+      )
       const snap = userId ? applyOptimisticQuotation(userId, updated) : null
       if (snap) {
         applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
@@ -811,6 +755,29 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
       setApiError(err instanceof Error ? err.message : 'Failed to update quotation')
     } finally {
       setBusyQuotation(false)
+      setBusyQuotationId(null)
+    }
+  }
+
+  const handleDeleteDraftQuotation = async (quotation: ApiQuotation) => {
+    setBusyQuotation(true)
+    setBusyQuotationId(quotation.id)
+    setApiError(null)
+    setActionNotice(null)
+    try {
+      await quotationsApi.deleteDraft(quotation.id)
+      const snap = userId ? removeOptimisticQuotation(userId, quotation.id) : null
+      if (snap) {
+        applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
+      } else {
+        setQuotations((prev) => prev.filter((q) => q.id !== quotation.id))
+      }
+      setActionNotice(`Draft quotation ${quotation.quotationCode} deleted.`)
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to delete draft quotation')
+    } finally {
+      setBusyQuotation(false)
+      setBusyQuotationId(null)
     }
   }
 
@@ -972,7 +939,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open My Vault navigation drawer"
               aria-expanded={mobileDrawerOpen}
-              className="lg:hidden w-9 h-9 rounded-lg border border-[#222222] bg-[#0A0A0A] flex items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
+              className="hidden md:flex lg:hidden w-9 h-9 rounded-lg border border-[#222222] bg-[#0A0A0A] items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -1007,7 +974,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-8 lg:px-12 py-6 sm:py-8 pb-16 space-y-6">
+        <main className="flex-1 px-4 sm:px-8 lg:px-12 py-6 sm:py-8 pb-28 md:pb-16 space-y-6">
           <StellarNetworkAlert />
 
           {apiError && (
@@ -1268,6 +1235,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                   isOpen: true,
                                   initialArtwork: work,
                                   initialQuotation: null,
+                                  initialMode: 'create',
                                 })
                               }
                               className="border border-white/40 py-2 px-3 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
@@ -1764,17 +1732,23 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     disabled={unlockedOwnedArtworks.length === 0}
+                    title={
+                      unlockedOwnedArtworks.length === 0
+                        ? 'No unlocked artworks available to issue a quotation'
+                        : 'Create a new Quotation (Save as Draft or Send)'
+                    }
                     onClick={() =>
                       setFlowModalState({
                         isOpen: true,
                         initialArtwork: unlockedOwnedArtworks[0] || null,
                         initialQuotation: null,
+                        initialMode: 'create',
                       })
                     }
-                    className="inline-flex items-center gap-2 rounded-full bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-40"
+                    className="inline-flex items-center gap-2 rounded-full bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Request Quotation</span>
+                    <span>Create Quotation</span>
                   </button>
                 )}
               </div>
@@ -1858,7 +1832,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             </p>
                           )}
 
-                          {(q.status === 'SENT' || q.status === 'DRAFT') && (
+                          {q.status === 'SENT' && (
                             <div className="flex flex-wrap gap-3 pt-1">
                               <button
                                 type="button"
@@ -1958,340 +1932,288 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   )}
                 </div>
               ) : (
-                <div className="space-y-8">
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                  {/* Collector Create Quotation Form (Smart Contract Auto-Breakdown Only) */}
-                  <form
-                    onSubmit={handleCreateCollectorQuotation}
-                    className="lg:col-span-5 border border-[#222222] bg-[#080808] rounded-xl p-6 space-y-4"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Plus className="w-4 h-4 text-white" />
-                      <h3 className="text-xs uppercase tracking-[0.18em] text-white">
-                        CREATE COLLECTOR QUOTATION
+                <div className="space-y-6">
+                  {/* Full-width Drafts & Ongoing Quotations Header + Filter Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-4 border border-[#1E1E1E] bg-[#060606] rounded-xl px-5 py-4">
+                    <div>
+                      <h3 className="text-xs uppercase tracking-[0.2em] text-white">
+                        DRAFTS &amp; ONGOING QUOTATIONS
                       </h3>
+                      <p className="text-[11px] text-[#737373] mt-1">
+                        {outgoingSummary.drafts} saved as draft · {outgoingSummary.ongoing} active ongoing · {outgoingSummary.closed} closed
+                      </p>
                     </div>
-                    <p className="text-[11px] text-[#737373] leading-relaxed">
-                      Artist Royalty, Collector Royalty, and Platform Fee are calculated automatically by the Soroban Smart Contract based on artwork ownership history.
-                    </p>
 
-                    <div className="space-y-1.5 text-xs">
-                      <label className="block text-[10px] uppercase text-[#888888]">
-                        SELECT YOUR OWNED ARTWORK
-                      </label>
-                      <select
-                        required
-                        value={createForm.artworkId}
-                        onChange={(e) => {
-                          setCreateForm((f) => ({
-                            ...f,
-                            artworkId: e.target.value,
-                          }))
-                        }}
-                        className="w-full bg-black border border-[#222222] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                      >
-                        <option value="">-- Choose Unlocked Artwork --</option>
-                        {unlockedOwnedArtworks.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.title} ({w.artist?.name})
-                          </option>
-                        ))}
-                      </select>
-                      {portfolioData.ownedArtworks.length > unlockedOwnedArtworks.length && (
-                        <p className="text-[10px] text-amber-300 flex items-center gap-1 mt-1">
-                          <AlertTriangle className="w-3 h-3" />
-                          <span>Locked works in active settlement are temporarily hidden.</span>
-                        </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          { key: 'ALL' as const, label: `All (${outgoingQuotations.length})` },
+                          { key: 'DRAFT' as const, label: `Drafts (${outgoingSummary.drafts})` },
+                          {
+                            key: 'ONGOING' as const,
+                            label: `Ongoing (${outgoingSummary.ongoing})`,
+                          },
+                          {
+                            key: 'CLOSED' as const,
+                            label: `Closed (${outgoingSummary.closed})`,
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setOutgoingFilter(tab.key)}
+                          className={`px-3.5 py-1.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                            outgoingFilter === tab.key
+                              ? 'bg-white text-black border-white font-medium'
+                              : 'bg-black border-[#262626] text-[#888888] hover:text-white hover:border-[#444444]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Clean Empty State vs Full-Width Quotation List */}
+                  {visibleOutgoingQuotations.length === 0 ? (
+                    <div className="border border-[#222222] bg-[#060606] rounded-xl p-10 sm:p-12 text-center space-y-4">
+                      <p className="text-sm font-light text-[#CCCCCC]">
+                        {outgoingQuotations.length === 0
+                          ? 'No drafts or ongoing quotations yet.'
+                          : 'No quotations match the selected filter.'}
+                      </p>
+                      <p className="text-xs text-[#737373] max-w-md mx-auto leading-relaxed">
+                        {outgoingQuotations.length === 0
+                          ? 'Use Create Quotation to draft a private secondary market offer or send one directly to a registered Collector.'
+                          : 'Switch filter tabs or create a new Collector quotation.'}
+                      </p>
+                      {outgoingQuotations.length === 0 ? (
+                        <button
+                          type="button"
+                          disabled={unlockedOwnedArtworks.length === 0}
+                          onClick={() =>
+                            setFlowModalState({
+                              isOpen: true,
+                              initialArtwork: unlockedOwnedArtworks[0] || null,
+                              initialQuotation: null,
+                              initialMode: 'create',
+                            })
+                          }
+                          className="inline-flex items-center gap-2 rounded-full bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-40"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Create Quotation</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setOutgoingFilter('ALL')}
+                          className="inline-flex items-center rounded-full border border-[#333333] px-4 py-2 text-xs text-white hover:border-white transition-colors cursor-pointer"
+                        >
+                          View All Quotations
+                        </button>
                       )}
                     </div>
-
-                    <div className="space-y-1.5 text-xs">
-                      <label className="block text-[10px] uppercase text-[#888888]">
-                        DESIGNATED BUYER EMAIL (REGISTERED COLLECTOR)
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        placeholder="marcus.vance@toveheritage.org"
-                        value={createForm.buyerEmail}
-                        onChange={(e) =>
-                          setCreateForm((f) => ({ ...f, buyerEmail: e.target.value }))
-                        }
-                        className="w-full bg-black border border-[#222222] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <div>
-                        <label className="block text-[10px] uppercase text-[#888888] mb-1">
-                          ARTWORK PRICE (AGREED PRICE)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          required
-                          placeholder="1500"
-                          value={createForm.agreedPrice}
-                          onChange={(e) =>
-                            setCreateForm((f) => ({ ...f, agreedPrice: e.target.value }))
-                          }
-                          className="w-full bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] uppercase text-[#888888] mb-1">
-                          CURRENCY
-                        </label>
-                        <select
-                          value={createForm.currency}
-                          onChange={(e) =>
-                            setCreateForm((f) => ({
-                              ...f,
-                              currency: e.target.value as 'XLM' | 'USDC',
-                            }))
-                          }
-                          className="w-full bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
-                        >
-                          <option value="XLM">XLM</option>
-                          <option value="USDC">USDC</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[10px] uppercase text-[#888888] mb-1">
-                          EXPIRES ON
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={createForm.expirationDate}
-                          onChange={(e) =>
-                            setCreateForm((f) => ({ ...f, expirationDate: e.target.value }))
-                          }
-                          className="w-full bg-black border border-[#222222] px-2.5 py-2 text-white focus:outline-none focus:border-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div>
-                        <label className="block text-[10px] uppercase text-[#888888] mb-1">
-                          SHIPMENT PRICE (OPTIONAL, EXCL. FROM ROYALTY %)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="0.00"
-                          value={createForm.shippingFee}
-                          onChange={(e) =>
-                            setCreateForm((f) => ({ ...f, shippingFee: e.target.value }))
-                          }
-                          className="w-full bg-black border border-[#222222] px-3 py-2 text-white font-mono focus:outline-none focus:border-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] uppercase text-[#888888] mb-1">
-                          SHIPMENT FEE ALLOCATION
-                        </label>
-                        <select
-                          value={createForm.shippingFeeRecipient}
-                          onChange={(e) =>
-                            setCreateForm((f) => ({
-                              ...f,
-                              shippingFeeRecipient: e.target.value as ShippingFeeRecipient,
-                            }))
-                          }
-                          className="w-full bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
-                        >
-                          <option value="SELLER">Allocated to Seller</option>
-                          <option value="PLATFORM">Handled by Tove Heritage</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {createForm.artworkId && Number(createForm.agreedPrice) > 0 && (
-                      <div className="space-y-1">
-                        {loadingCreateBreakdown && !createBreakdown && (
-                          <p className="text-[10px] font-mono text-[#737373]">
-                            Calculating automatic Smart Contract breakdown...
-                          </p>
-                        )}
-                        {createBreakdown && (
-                          <QuotationBreakdownTable
-                            breakdown={fromContractBreakdown(createBreakdown)}
-                            compact
-                          />
-                        )}
-                      </div>
-                    )}
-
-                    <div className="space-y-1 text-xs">
-                      <label className="block text-[10px] uppercase text-[#888888]">
-                        ADDITIONAL TERMS
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={createForm.additionalTerms}
-                        onChange={(e) =>
-                          setCreateForm((f) => ({ ...f, additionalTerms: e.target.value }))
-                        }
-                        className="w-full bg-black border border-[#222222] p-2.5 text-white focus:outline-none focus:border-white resize-none"
-                      />
-                    </div>
-
-                    <label className="flex items-center gap-2 text-xs text-[#CCCCCC] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={createForm.sendImmediately}
-                        onChange={(e) =>
-                          setCreateForm((f) => ({ ...f, sendImmediately: e.target.checked }))
-                        }
-                      />
-                      <span>Send immediately to Buyer (status SENT instead of DRAFT)</span>
-                    </label>
-
-                    <button
-                      type="submit"
-                      disabled={busyQuotation || unlockedOwnedArtworks.length === 0}
-                      className="w-full bg-white text-black py-3 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-40"
-                    >
-                      {busyQuotation ? 'Issuing Quotation...' : 'Create & Issue Quotation'}
-                    </button>
-                  </form>
-
-                  {/* Collector's Outgoing Quotations */}
-                  <div className="lg:col-span-7 space-y-4">
-                    <h3 className="text-xs uppercase tracking-[0.18em] text-[#888888]">
-                      ISSUED BY YOU ({outgoingQuotations.length})
-                    </h3>
-                    {outgoingQuotations.length === 0 ? (
-                      <div className="border border-[#222222] bg-[#060606] rounded-xl p-8 text-center text-xs text-[#737373]">
-                        You have not issued any secondary market quotations yet.
-                      </div>
-                    ) : (
-                      outgoingQuotations.map((q) => {
+                  ) : (
+                    <div className="space-y-4">
+                      {visibleOutgoingQuotations.map((q) => {
                         const outExplorer = buildStellarExpertTxUrl(
                           q.transaction?.certificateTxHash || q.transaction?.stellarTxHash,
                           stellarConfig.explorerTxBaseUrl
                         )
+                        const isDraft = q.status === 'DRAFT'
+                        const isRowBusy = busyQuotation && busyQuotationId === q.id
+
                         return (
-                        <div
-                          key={q.id}
-                          className="border border-[#222222] bg-[#080808] rounded-xl p-5 space-y-4"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-xs text-white">
-                                  {q.quotationCode}
+                          <div
+                            key={q.id}
+                            className="border border-[#222222] bg-[#080808] rounded-xl p-5 sm:p-6 space-y-5"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-4">
+                              <div className="flex items-start gap-4 min-w-0">
+                                <div className="bg-white p-1.5 w-16 h-14 shrink-0 flex items-center justify-center">
+                                  <img
+                                    src={resolveMediaUrl(q.artwork.imageUrl)}
+                                    alt={q.artwork.title}
+                                    className="max-h-full max-w-full object-contain"
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono text-xs text-white">
+                                      {q.quotationCode}
+                                    </span>
+                                    <span
+                                      className={`px-2.5 py-0.5 border text-[10px] font-mono uppercase tracking-wider ${getQuotationBadgeClass(
+                                        q.status
+                                      )}`}
+                                    >
+                                      {q.status}
+                                    </span>
+                                  </div>
+                                  <h4 className="text-base font-light text-white mt-1">
+                                    {q.artwork.title}
+                                  </h4>
+                                  <p className="text-xs text-[#888888] mt-0.5">
+                                    {q.artwork.artist?.name || 'Tove Heritage Artist'} · Buyer:{' '}
+                                    <span className="text-[#CCCCCC]">{q.buyer.fullName}</span> (
+                                    {q.buyer.email}) · Expires {formatShortDate(q.expirationDate)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="text-left sm:text-right shrink-0">
+                                <span className="block text-[10px] uppercase tracking-[0.16em] text-[#737373]">
+                                  Total Buyer Payment
                                 </span>
-                                <span
-                                  className={`px-2 py-0.5 border text-[10px] uppercase ${getQuotationBadgeClass(
-                                    q.status
-                                  )}`}
-                                >
-                                  {q.status}
+                                <span className="block text-base font-mono font-medium text-white tabular-nums mt-0.5">
+                                  {formatUsdc(Number(q.totalPayment))} {q.currency}
+                                </span>
+                                <span className="block text-[11px] font-mono text-[#737373]">
+                                  Artwork {formatUsdc(Number(q.agreedPrice))} {q.currency}
                                 </span>
                               </div>
-                              <h4 className="text-sm font-medium text-white mt-1">
-                                {q.artwork.title}
-                              </h4>
-                              <p className="text-[11px] text-[#737373]">
-                                Buyer: {q.buyer.fullName} ({q.buyer.email}) · Expires{' '}
-                                {formatShortDate(q.expirationDate)}
+                            </div>
+
+                            {isDraft && (
+                              <div className="border border-[#262626] bg-[#0B0B0B] rounded-lg px-3.5 py-2.5 text-[11px] text-[#A3A3A3]">
+                                Saved as Draft — not visible to the buyer yet. Edit details or send to buyer when ready.
+                              </div>
+                            )}
+
+                            <QuotationBreakdownTable
+                              breakdown={extractBreakdownFromQuotation(q)}
+                              compact
+                            />
+
+                            {q.additionalTerms && (
+                              <p className="text-xs text-[#A3A3A3] border-t border-[#181818] pt-3">
+                                <strong className="text-[#737373] font-normal uppercase text-[10px] mr-2">
+                                  Terms:
+                                </strong>
+                                {q.additionalTerms}
                               </p>
-                            </div>
-                          </div>
+                            )}
 
-                          <QuotationBreakdownTable
-                            breakdown={extractBreakdownFromQuotation(q)}
-                            compact
-                          />
-
-                          {q.transaction?.paymentStatus === 'PAYMENT_VERIFIED' && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 p-3 border border-emerald-700/50 bg-emerald-950/25 text-[11px]">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="px-2 py-0.5 border border-emerald-700/60 bg-emerald-950/50 text-emerald-300 text-[10px] uppercase font-mono">
-                                  COMPLETED · CERTIFICATE VERIFIED
-                                </span>
-                                <span className="text-[#CCCCCC] font-mono">
-                                  Order {q.transaction.orderId}
-                                </span>
+                            {q.transaction?.paymentStatus === 'PAYMENT_VERIFIED' && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 p-3 border border-emerald-700/50 bg-emerald-950/25 text-[11px] rounded-lg">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="px-2 py-0.5 border border-emerald-700/60 bg-emerald-950/50 text-emerald-300 text-[10px] uppercase font-mono">
+                                    COMPLETED · CERTIFICATE VERIFIED
+                                  </span>
+                                  <span className="text-[#CCCCCC] font-mono">
+                                    Order {q.transaction.orderId}
+                                  </span>
+                                </div>
+                                {outExplorer && (
+                                  <a
+                                    href={outExplorer}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-emerald-300 underline hover:text-white"
+                                  >
+                                    <span>Explorer</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
                               </div>
-                              {outExplorer && (
-                                <a
-                                  href={outExplorer}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-emerald-300 underline hover:text-white"
-                                >
-                                  <span>Explorer</span>
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#181818]">
+                              {isDraft ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyQuotation}
+                                    onClick={() => void handleManageOutgoingQuotation(q.id, 'SEND')}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-white text-black px-4 py-2 text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>{isRowBusy ? 'Sending...' : 'Send to Buyer'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={busyQuotation}
+                                    onClick={() =>
+                                      setFlowModalState({
+                                        isOpen: true,
+                                        initialArtwork: q.artwork,
+                                        initialQuotation: q,
+                                        initialMode: 'edit-draft',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#383838] px-4 py-2 text-[11px] text-white hover:border-white transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit Draft</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={busyQuotation}
+                                    onClick={() => void handleDeleteDraftQuotation(q)}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-red-900/70 px-4 py-2 text-[11px] text-red-300 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>{isRowBusy ? 'Deleting...' : 'Delete'}</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFlowModalState({
+                                        isOpen: true,
+                                        initialQuotation: q,
+                                        initialMode: 'view',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full border border-white/50 px-4 py-1.5 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
+                                  >
+                                    <span>Open Flow Modal</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyText(
+                                        q.id,
+                                        `${window.location.origin}/quotations/${q.quotationCode}`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 border border-[#333333] px-3.5 py-1.5 text-[11px] text-[#CCCCCC] hover:text-white cursor-pointer"
+                                  >
+                                    {copiedKey === q.id ? (
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                    <span>{copiedKey === q.id ? 'Copied Link' : 'Copy Link'}</span>
+                                  </button>
+
+                                  {q.status === 'SENT' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyQuotation}
+                                      onClick={() =>
+                                        void handleManageOutgoingQuotation(q.id, 'CANCEL')
+                                      }
+                                      className="border border-red-800/70 px-3.5 py-1.5 text-[11px] text-red-300 hover:border-red-500 cursor-pointer disabled:opacity-50"
+                                    >
+                                      Cancel Quotation
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#181818]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFlowModalState({
-                                  isOpen: true,
-                                  initialQuotation: q,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-full border border-white/50 px-3.5 py-1.5 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
-                            >
-                              <span>Open Flow Modal</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyText(
-                                  q.id,
-                                  `${window.location.origin}/quotations/${q.quotationCode}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 border border-[#333333] px-3 py-1.5 text-[11px] text-[#CCCCCC] hover:text-white cursor-pointer"
-                            >
-                              {copiedKey === q.id ? (
-                                <Check className="w-3 h-3 text-emerald-400" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                              <span>{copiedKey === q.id ? 'Copied Link' : 'Copy Link'}</span>
-                            </button>
-
-                            {q.status === 'DRAFT' && (
-                              <button
-                                type="button"
-                                disabled={busyQuotation}
-                                onClick={() => void handleManageOutgoingQuotation(q.id, 'SEND')}
-                                className="bg-white text-black px-3.5 py-1.5 text-[11px] font-medium hover:bg-[#E2E2E2] cursor-pointer"
-                              >
-                                Send to Buyer
-                              </button>
-                            )}
-
-                            {(q.status === 'DRAFT' || q.status === 'SENT') && (
-                              <button
-                                type="button"
-                                disabled={busyQuotation}
-                                onClick={() => void handleManageOutgoingQuotation(q.id, 'CANCEL')}
-                                className="border border-red-800/70 px-3 py-1.5 text-[11px] text-red-300 hover:border-red-500 cursor-pointer"
-                              >
-                                Cancel Quotation
-                              </button>
-                            )}
                           </div>
-                        </div>
                         )
-                      })
-                    )}
-                  </div>
-                  </div>
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2672,7 +2594,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
         </main>
       </div>
 
-      {/* Mobile & Tablet (< lg) My Vault Slide-Over Drawer */}
+      {/* Tablet (md to lg) My Vault Slide-Over Drawer (desktop uses sidebar; mobile uses Dynamic Island) */}
       {mobileDrawerOpen &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -2680,7 +2602,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             role="dialog"
             aria-modal="true"
             aria-label="My Vault Navigation Drawer"
-            className="lg:hidden fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm flex"
+            className="hidden md:flex lg:hidden fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm"
             onClick={() => setMobileDrawerOpen(false)}
           >
             <aside
@@ -2815,6 +2737,139 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           document.body
         )}
 
+      {/* Mobile Dynamic Island Bottom Menu (< md) */}
+      <MobileDynamicIsland
+        layoutId="vault-island-active-pill"
+        ariaLabel="My Vault mobile navigation"
+        expandButtonLabel="Open My Vault secondary options"
+        hidden={
+          flowModalState.isOpen ||
+          Boolean(payModalQuotation) ||
+          Boolean(certPreviewWork)
+        }
+        items={
+          SIDEBAR_ITEMS.map((item): DynamicIslandNavItem => ({
+            id: item.id,
+            label: item.label,
+            icon: item.icon,
+            active: activeTab === item.id,
+            badge:
+              item.id === 'quotation' && pendingActionCount > 0
+                ? pendingActionCount
+                : undefined,
+            onClick: () => setActiveTab(item.id),
+          }))
+        }
+        renderExpanded={(close) => (
+          <div className="space-y-2.5 text-xs">
+            <div className="flex items-center gap-3 px-2 py-2 rounded-2xl bg-black/60 border border-white/10">
+              <img
+                src={resolveMediaUrl(user?.profilePhoto || avatarLorenzo)}
+                alt={user?.fullName || 'Collector'}
+                loading="eager"
+                decoding="async"
+                className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-white truncate">
+                  {user?.fullName || 'Collector'}
+                </p>
+                <p className="text-[10px] font-mono text-[#888888] truncate">
+                  {memberTag} · {user?.tierBadge || 'PATRON'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('profile')
+                  close()
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors cursor-pointer ${
+                  activeTab === 'profile'
+                    ? 'bg-white text-black font-medium'
+                    : 'text-[#D4D4D4] hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <UserCog className="w-4 h-4 stroke-[1.75]" />
+                  <span>Edit Profile</span>
+                </span>
+                <span className="text-[10px] font-mono opacity-70">KYC</span>
+              </button>
+
+              <Link
+                to="/artists"
+                onClick={close}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <ExternalLink className="w-4 h-4 stroke-[1.75]" />
+                  <span>Public Gallery</span>
+                </span>
+                <span className="text-[10px] opacity-60">→</span>
+              </Link>
+
+              {walletConnected && activeWalletKey ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-white/10 bg-black/50">
+                  <div className="min-w-0">
+                    <span className="block text-[9px] uppercase tracking-[0.14em] text-emerald-400">
+                      Stellar Wallet Connected
+                    </span>
+                    <span className="block text-[11px] font-mono text-white truncate">
+                      {shortenStellarKey(activeWalletKey)}
+                      {xlmBalance ? ` · ${xlmBalance} XLM` : ''}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      disconnectWallet()
+                      close()
+                    }}
+                    className="px-2.5 py-1 rounded-full border border-white/20 text-[10px] text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={walletConnecting}
+                  onClick={() => {
+                    void connectWallet()
+                      .then(() => close())
+                      .catch(() => {})
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Wallet className="w-4 h-4 stroke-[1.75]" />
+                    <span>
+                      {walletConnecting ? 'Connecting Freighter...' : 'Connect Stellar Wallet'}
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  logout()
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-red-300 hover:bg-red-950/40 hover:text-red-200 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 stroke-[1.75]" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        )}
+      />
+
       {certPreviewWork && (
         <CertificateModal
           isOpen={Boolean(certPreviewWork)}
@@ -2886,29 +2941,42 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           isOpen={flowModalState.isOpen}
           onClose={() => setFlowModalState({ isOpen: false })}
           availableArtworks={unlockedOwnedArtworks}
-        initialArtwork={flowModalState.initialArtwork}
-        initialQuotation={flowModalState.initialQuotation}
-        onQuotationCreated={(created) => {
-          setActionNotice(`Created Quotation Link ${created.quotationCode} (${created.settlementMode}).`)
-          if (userId) {
-            const snap = applyOptimisticQuotation(userId, created)
-            if (snap) {
-              applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
-              return
+          initialArtwork={flowModalState.initialArtwork}
+          initialQuotation={flowModalState.initialQuotation}
+          initialMode={flowModalState.initialMode}
+          onQuotationCreated={(created) => {
+            if (canCreateQuotation) {
+              setQuoteSubTab('outgoing')
             }
-          }
-          setQuotations((prev) => [created, ...prev.filter((q) => q.id !== created.id)])
-        }}
-        onQuotationUpdated={(updated) => {
-          if (userId) {
-            const snap = applyOptimisticQuotation(userId, updated)
-            if (snap) {
-              applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
-              return
+            setActionNotice(
+              created.status === 'DRAFT'
+                ? `Draft ${created.quotationCode} saved (not sent to buyer).`
+                : `Quotation ${created.quotationCode} sent to ${created.buyer.email}.`
+            )
+            if (userId) {
+              const snap = applyOptimisticQuotation(userId, created)
+              if (snap) {
+                applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
+                return
+              }
             }
-          }
-          setQuotations((prev) => prev.map((q) => (q.id === updated.id ? updated : q)))
-        }}
+            setQuotations((prev) => [created, ...prev.filter((q) => q.id !== created.id)])
+          }}
+          onQuotationUpdated={(updated) => {
+            setActionNotice(
+              updated.status === 'SENT'
+                ? `Quotation ${updated.quotationCode} sent to ${updated.buyer.email}.`
+                : `Draft ${updated.quotationCode} updated.`
+            )
+            if (userId) {
+              const snap = applyOptimisticQuotation(userId, updated)
+              if (snap) {
+                applyDashboardSnapshot(snap.quotations, snap.portfolio, snap.transactions)
+                return
+              }
+            }
+            setQuotations((prev) => prev.map((q) => (q.id === updated.id ? updated : q)))
+          }}
         onPaymentVerified={async (verifiedTx, updatedQuotation) => {
           if (userId) {
             const snap = applyOptimisticPaymentVerified(

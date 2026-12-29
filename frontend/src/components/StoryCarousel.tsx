@@ -198,7 +198,7 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 sm:p-8 overflow-hidden overscroll-none"
+            className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4 sm:p-8 overflow-hidden overscroll-none"
             onClick={() => setLightboxIndex(null)}
           >
             <button

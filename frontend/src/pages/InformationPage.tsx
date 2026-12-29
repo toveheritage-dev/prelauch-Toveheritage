@@ -63,7 +63,7 @@ export default function InformationPage() {
   }
 
   return (
-    <div ref={containerRef} className="bg-black text-white min-h-screen pt-28 md:pt-36 pb-28">
+    <div ref={containerRef} className="bg-black text-white min-h-screen pt-16 md:pt-36 pb-28">
       <div className="max-w-[1260px] mx-auto px-6 md:px-12">
         {/* Section 1: INTRODUCING OUR SYSTEM & Royalty Flow */}
         <section>

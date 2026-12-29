@@ -51,12 +51,40 @@ interface QuotationFlowModalProps {
   availableArtworks?: ApiArtwork[]
   initialArtwork?: ApiArtwork | null
   initialQuotation?: ApiQuotation | null
+  initialMode?: 'create' | 'edit-draft' | 'view'
   onQuotationCreated?: (created: ApiQuotation) => Promise<void> | void
   onQuotationUpdated?: (updated: ApiQuotation) => Promise<void> | void
   onPaymentVerified?: (
     verifiedTx: ApiTransaction,
     updatedQuotation: ApiQuotation
   ) => Promise<void> | void
+}
+
+const DEFAULT_ADDITIONAL_TERMS =
+  'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
+
+function defaultFutureDateInput(days = 14): string {
+  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+  return dt.toISOString().slice(0, 10)
+}
+
+function toDateInputValue(iso?: string | null): string {
+  if (!iso) return defaultFutureDateInput(14)
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return defaultFutureDateInput(14)
+  return parsed.toISOString().slice(0, 10)
+}
+
+function toBuyerSearchResult(buyer: ApiQuotation['buyer']): ApiBuyerSearchResult {
+  return {
+    id: buyer.id,
+    fullName: buyer.fullName,
+    username: buyer.username || buyer.email.split('@')[0],
+    email: buyer.email,
+    memberCode: buyer.memberCode || 'COLLECTOR',
+    country: null,
+    kycStatus: 'VERIFIED',
+  }
 }
 
 type CheckoutProgressStep =
@@ -108,6 +136,7 @@ export default function QuotationFlowModal({
   availableArtworks = [],
   initialArtwork = null,
   initialQuotation = null,
+  initialMode,
   onQuotationCreated,
   onQuotationUpdated,
   onPaymentVerified,
@@ -147,10 +176,21 @@ export default function QuotationFlowModal({
     [availableArtworks, user?.id, user?.role]
   )
 
-  const [step, setStep] = useState<QuotationFlowStep>(() =>
-    resolveInitialStepForQuotation(initialQuotation)
+  const startInEditDraft = Boolean(
+    initialQuotation &&
+      initialQuotation.status === 'DRAFT' &&
+      initialMode === 'edit-draft'
   )
-  const [activeQuotation, setActiveQuotation] = useState<ApiQuotation | null>(initialQuotation)
+
+  const [step, setStep] = useState<QuotationFlowStep>(() =>
+    startInEditDraft ? 1 : resolveInitialStepForQuotation(initialQuotation)
+  )
+  const [activeQuotation, setActiveQuotation] = useState<ApiQuotation | null>(() =>
+    startInEditDraft ? null : initialQuotation
+  )
+  const [editingDraft, setEditingDraft] = useState<ApiQuotation | null>(() =>
+    startInEditDraft ? initialQuotation : null
+  )
 
   // Step 1 form state
   const [selectedArtworkId, setSelectedArtworkId] = useState<string>(
@@ -175,6 +215,7 @@ export default function QuotationFlowModal({
   const [shippingFeeRecipient, setShippingFeeRecipient] =
     useState<ShippingFeeRecipient>('SELLER')
   const [currency, setCurrency] = useState<'XLM' | 'USDC'>('XLM')
+  const [expirationDate, setExpirationDate] = useState(() => defaultFutureDateInput(14))
   const [additionalTerms, setAdditionalTerms] = useState(
     'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
   )
@@ -186,7 +227,8 @@ export default function QuotationFlowModal({
   const [loadingPreview, setLoadingPreview] = useState(false)
 
   // Step 2 & 3 interactive states
-  const [submitting, setSubmitting] = useState(false)
+  const [submitIntent, setSubmitIntent] = useState<'DRAFT' | 'SEND' | 'ACCEPT' | null>(null)
+  const submitting = submitIntent !== null
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copiedLink, setCopiedLink] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
@@ -208,9 +250,20 @@ export default function QuotationFlowModal({
   const displayedArtwork: Partial<ApiArtwork> | null =
     activeQuotation?.artwork ||
     availableArtworks.find((w) => w.id === selectedArtworkId) ||
+    editingDraft?.artwork ||
     initialArtwork ||
     unlockedArtworks[0] ||
     null
+
+  const selectableArtworks = useMemo(() => {
+    if (
+      editingDraft?.artwork &&
+      !unlockedArtworks.some((w) => w.id === editingDraft.artworkId)
+    ) {
+      return [editingDraft.artwork, ...unlockedArtworks]
+    }
+    return unlockedArtworks
+  }, [unlockedArtworks, editingDraft])
 
   const resolvedArtworkId =
     activeQuotation?.artworkId || selectedArtworkId || displayedArtwork?.id || ''
@@ -225,8 +278,24 @@ export default function QuotationFlowModal({
 
   const previewRequestKey = `${resolvedArtworkId}:${agreedPrice}:${effectiveShippingFee}:${shippingFeeRecipient}:${currency}`
 
+  const populateFormFromDraft = (draft: ApiQuotation) => {
+    setEditingDraft(draft)
+    setActiveQuotation(null)
+    setSelectedArtworkId(draft.artworkId)
+    setSelectedBuyer(toBuyerSearchResult(draft.buyer))
+    setBuyerSearchQuery(`${draft.buyer.fullName} (${draft.buyer.email})`)
+    setAgreedPrice(String(Number(draft.agreedPrice)))
+    const shipVal = Number(draft.shippingFee ?? 0)
+    setShippingFee(shipVal > 0 ? String(shipVal) : '')
+    setShippingFeeRecipient(draft.shippingFeeRecipient ?? 'SELLER')
+    setCurrency(draft.currency === 'USDC' ? 'USDC' : 'XLM')
+    setExpirationDate(toDateInputValue(draft.expirationDate))
+    setAdditionalTerms(draft.additionalTerms ?? DEFAULT_ADDITIONAL_TERMS)
+    setStep(1)
+  }
+
   // Sync external initialQuotation changes when opening modal cleanly
-  const syncMarker = `${isOpen}:${initialQuotation?.id || ''}:${initialArtwork?.id || ''}`
+  const syncMarker = `${isOpen}:${initialQuotation?.id || ''}:${initialArtwork?.id || ''}:${initialMode || ''}`
   const lastSyncRef = useRef<string>('')
   useEffect(() => {
     if (lastSyncRef.current === syncMarker) return
@@ -236,11 +305,20 @@ export default function QuotationFlowModal({
     const timer = window.setTimeout(() => {
       setErrorMsg(null)
       setCheckoutStep('IDLE')
+      setSubmitIntent(null)
       if (initialQuotation) {
-        setActiveQuotation(initialQuotation)
-        setSelectedArtworkId(initialQuotation.artworkId)
-        setStep(resolveInitialStepForQuotation(initialQuotation))
+        const shouldEditDraft =
+          initialQuotation.status === 'DRAFT' && initialMode === 'edit-draft'
+        if (shouldEditDraft) {
+          populateFormFromDraft(initialQuotation)
+        } else {
+          setEditingDraft(null)
+          setActiveQuotation(initialQuotation)
+          setSelectedArtworkId(initialQuotation.artworkId)
+          setStep(resolveInitialStepForQuotation(initialQuotation))
+        }
       } else {
+        setEditingDraft(null)
         setActiveQuotation(null)
         setSelectedArtworkId(
           initialArtwork?.id || unlockedArtworks[0]?.id || availableArtworks[0]?.id || ''
@@ -251,6 +329,8 @@ export default function QuotationFlowModal({
         setShippingFee('')
         setShippingFeeRecipient('SELLER')
         setCurrency('XLM')
+        setExpirationDate(defaultFutureDateInput(14))
+        setAdditionalTerms(DEFAULT_ADDITIONAL_TERMS)
         setStep(1)
       }
     }, 0)
@@ -261,6 +341,7 @@ export default function QuotationFlowModal({
     syncMarker,
     initialQuotation,
     initialArtwork,
+    initialMode,
     unlockedArtworks,
     availableArtworks,
   ])
@@ -453,19 +534,20 @@ export default function QuotationFlowModal({
       setStep(2)
       return
     }
-    if (step === 2 && !initialQuotation) {
-      setStep(1)
+    if (step === 2 && activeQuotation?.status === 'DRAFT' && !isBuyerViewer) {
+      handleSwitchDraftToEditMode()
       return
     }
     onClose()
   }
 
-  const handleCreateQuotationLink = async () => {
+  const handleSubmitQuotation = async (targetStatus: 'DRAFT' | 'SENT') => {
     if (!resolvedArtworkId) {
       setErrorMsg('Please select an artwork for the Quotation first.')
       return
     }
-    const targetEmail = selectedBuyer?.email || (buyerSearchQuery.includes('@') ? buyerSearchQuery.trim() : '')
+    const targetEmail =
+      selectedBuyer?.email || (buyerSearchQuery.includes('@') ? buyerSearchQuery.trim() : '')
     if (!selectedBuyer && !targetEmail) {
       setErrorMsg('Please select a Collector Buyer from the search field first.')
       return
@@ -475,14 +557,51 @@ export default function QuotationFlowModal({
       setErrorMsg('Please enter a valid Agreed Purchase Price.')
       return
     }
-    if (shippingFee.trim() !== '' && (!Number.isFinite(Number(shippingFee)) || Number(shippingFee) < 0)) {
+    if (
+      shippingFee.trim() !== '' &&
+      (!Number.isFinite(Number(shippingFee)) || Number(shippingFee) < 0)
+    ) {
       setErrorMsg('Shipment Price must be a valid number >= 0.')
       return
     }
+    if (!expirationDate) {
+      setErrorMsg('Please choose a quotation expiration date.')
+      return
+    }
+    const expirationIso = new Date(`${expirationDate}T23:59:59Z`).toISOString()
+    if (new Date(expirationIso) <= new Date()) {
+      setErrorMsg('Expiration date must be in the future.')
+      return
+    }
 
-    setSubmitting(true)
+    setSubmitIntent(targetStatus === 'DRAFT' ? 'DRAFT' : 'SEND')
     setErrorMsg(null)
     try {
+      if (editingDraft) {
+        const updated = await quotationsApi.manage(editingDraft.id, {
+          action: targetStatus === 'DRAFT' ? 'UPDATE_DRAFT' : 'SEND',
+          artworkId: resolvedArtworkId,
+          buyerId: selectedBuyer?.id,
+          buyerEmail: selectedBuyer ? undefined : targetEmail,
+          agreedPrice: numPrice,
+          shippingFee: effectiveShippingFee,
+          shippingFeeRecipient,
+          currency,
+          expirationDate: expirationIso,
+          additionalTerms: additionalTerms.trim() || undefined,
+        })
+        await onQuotationUpdated?.(updated)
+        if (targetStatus === 'DRAFT') {
+          setEditingDraft(null)
+          onClose()
+        } else {
+          setEditingDraft(null)
+          setActiveQuotation(updated)
+          setStep(2)
+        }
+        return
+      }
+
       const created = await quotationsApi.create({
         artworkId: resolvedArtworkId,
         buyerId: selectedBuyer?.id,
@@ -495,18 +614,51 @@ export default function QuotationFlowModal({
         sellerSplitPct: 100,
         gallerySplitPct: 0,
         settlementMode: 'IMMEDIATE',
+        expirationDate: expirationIso,
         additionalTerms: additionalTerms.trim() || undefined,
-        sendImmediately: true,
+        status: targetStatus,
+        sendImmediately: targetStatus === 'SENT',
       })
 
-      setActiveQuotation(created)
-      setStep(2)
       await onQuotationCreated?.(created)
+      if (targetStatus === 'DRAFT') {
+        onClose()
+      } else {
+        setActiveQuotation(created)
+        setStep(2)
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to create Quotation Link')
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : targetStatus === 'DRAFT'
+            ? 'Failed to save Quotation Draft'
+            : 'Failed to send Quotation'
+      )
     } finally {
-      setSubmitting(false)
+      setSubmitIntent(null)
     }
+  }
+
+  const handleSendDraftFromStep2 = async () => {
+    if (!activeQuotation || activeQuotation.status !== 'DRAFT' || submitting) return
+    setSubmitIntent('SEND')
+    setErrorMsg(null)
+    try {
+      const updated = await quotationsApi.manage(activeQuotation.id, { action: 'SEND' })
+      setActiveQuotation(updated)
+      await onQuotationUpdated?.(updated)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to send Quotation')
+    } finally {
+      setSubmitIntent(null)
+    }
+  }
+
+  const handleSwitchDraftToEditMode = () => {
+    if (!activeQuotation || activeQuotation.status !== 'DRAFT' || submitting) return
+    setErrorMsg(null)
+    populateFormFromDraft(activeQuotation)
   }
 
   const handleCopyQuotationLink = () => {
@@ -526,7 +678,7 @@ export default function QuotationFlowModal({
 
   const handleBuyerAcceptOffer = async () => {
     if (!activeQuotation || submitting) return
-    setSubmitting(true)
+    setSubmitIntent('ACCEPT')
     setErrorMsg(null)
     try {
       const updated = await quotationsApi.respond(activeQuotation.id, {
@@ -541,7 +693,7 @@ export default function QuotationFlowModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to accept Quotation')
     } finally {
-      setSubmitting(false)
+      setSubmitIntent(null)
     }
   }
 
@@ -739,7 +891,7 @@ export default function QuotationFlowModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.22, ease: MUSEUM_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
           onClick={handleSafeClose}
         >
           <motion.div
@@ -769,7 +921,12 @@ export default function QuotationFlowModal({
                     className="inline-flex items-center gap-1.5 text-xs text-[#A3A3A3] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
                   >
                     <ChevronLeft className="w-4 h-4" />
-                    <span>{step > 1 && (!initialQuotation || step > 2) ? 'Back' : 'Close'}</span>
+                    <span>
+                      {(step === 3 && activeQuotation) ||
+                      (step === 2 && activeQuotation?.status === 'DRAFT' && !isBuyerViewer)
+                        ? 'Back'
+                        : 'Close'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -831,7 +988,7 @@ export default function QuotationFlowModal({
               <div className="hidden lg:flex items-center justify-between gap-2 pt-4 border-t border-[#181818] text-[10px] uppercase tracking-[0.12em] text-[#666666]">
                 <span className="whitespace-nowrap">Stellar Testnet · SEP-41</span>
                 <span className="whitespace-nowrap font-mono">
-                  {activeQuotation?.quotationCode || 'NEW QUOTATION'}
+                  {activeQuotation?.quotationCode || editingDraft?.quotationCode || 'NEW QUOTATION'}
                 </span>
               </div>
             </aside>
@@ -929,19 +1086,24 @@ export default function QuotationFlowModal({
                 </div>
               )}
 
-              {step === 1 && (activeQuotation || canCreateQuotation) && (
+              {step === 1 && (activeQuotation || canCreateQuotation || editingDraft) && (
                 <div className="mt-6 space-y-6">
                   <div>
-                    <h3 className="text-lg font-light text-white tracking-wide">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
+                      {editingDraft
+                        ? `EDIT DRAFT · ${editingDraft.quotationCode}`
+                        : 'CREATE COLLECTOR QUOTATION'}
+                    </p>
+                    <h3 className="text-lg font-light text-white tracking-wide mt-1">
                       Purchase Agreement
                     </h3>
                     <p className="text-xs text-[#737373] mt-1">
-                      Configure Buyer, Agreed Purchase Price, and Shipment Price.
+                      Artist Royalty, Collector Royalty, and Platform Fee are calculated automatically by the Soroban Smart Contract.
                     </p>
                   </div>
 
                   {/* Artwork Selector (if multiple owned works available and not locked to initial) */}
-                  {unlockedArtworks.length > 0 && (
+                  {selectableArtworks.length > 0 && (
                     <div className="space-y-1.5">
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
                         Artwork Listing
@@ -955,7 +1117,7 @@ export default function QuotationFlowModal({
                         }}
                         className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
                       >
-                        {unlockedArtworks.map((w) => (
+                        {selectableArtworks.map((w) => (
                           <option key={w.id} value={w.id}>
                             {w.title} · {w.artist?.name}
                           </option>
@@ -1040,37 +1202,52 @@ export default function QuotationFlowModal({
                     </div>
                   </div>
 
-                  {/* Agreed Purchase Price + Currency Suffix */}
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
-                      Agreed Purchase Price
-                    </label>
-                    <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={agreedPrice}
-                        onChange={(e) => setAgreedPrice(e.target.value)}
-                        placeholder="0.00"
-                        className="flex-1 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
-                      />
-                      <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B]">
-                        {(['XLM', 'USDC'] as const).map((unit) => (
-                          <button
-                            key={unit}
-                            type="button"
-                            onClick={() => setCurrency(unit)}
-                            className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
-                              currency === unit
-                                ? 'bg-white text-black font-semibold'
-                                : 'text-[#737373] hover:text-white'
-                            }`}
-                          >
-                            {unit}
-                          </button>
-                        ))}
+                  {/* Agreed Purchase Price + Expiry Date */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                        Agreed Purchase Price
+                      </label>
+                      <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={agreedPrice}
+                          onChange={(e) => setAgreedPrice(e.target.value)}
+                          placeholder="0.00"
+                          className="flex-1 min-w-0 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                        />
+                        <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B] shrink-0">
+                          {(['XLM', 'USDC'] as const).map((unit) => (
+                            <button
+                              key={unit}
+                              type="button"
+                              onClick={() => setCurrency(unit)}
+                              className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
+                                currency === unit
+                                  ? 'bg-white text-black font-semibold'
+                                  : 'text-[#737373] hover:text-white'
+                              }`}
+                            >
+                              {unit}
+                            </button>
+                          ))}
+                        </div>
                       </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                        Expires On
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={expirationDate}
+                        onChange={(e) => setExpirationDate(e.target.value)}
+                        className="w-full bg-black border border-[#222222] rounded-lg px-3 py-3 text-xs font-mono text-white focus:outline-none focus:border-white"
+                      />
                     </div>
                   </div>
 
@@ -1233,28 +1410,52 @@ export default function QuotationFlowModal({
                     </div>
                   )}
 
-                  {/* Terms note (subtle optional) */}
+                  {/* Additional Terms */}
                   <div className="space-y-1.5">
                     <label className="block text-[10px] uppercase tracking-[0.16em] text-[#737373]">
-                      Transaction Terms (Optional)
+                      Additional Terms (Optional)
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={additionalTerms}
                       onChange={(e) => setAdditionalTerms(e.target.value)}
-                      className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white"
+                      className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white resize-none"
                     />
                   </div>
 
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      disabled={submitting || !resolvedArtworkId}
-                      onClick={() => void handleCreateQuotationLink()}
-                      className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium tracking-wide hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                    >
-                      {submitting ? 'Creating Quotation Link...' : 'Create Quotation Link'}
-                    </button>
+                  {/* Explicit Action Choice: Save as Draft vs Send Quotation */}
+                  <div className="pt-2 space-y-3 border-t border-[#1A1A1A]">
+                    <p className="text-[11px] text-[#737373] leading-relaxed">
+                      Save as a private draft to edit before sending, or send immediately to notify the designated Collector.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        disabled={submitting || !resolvedArtworkId}
+                        onClick={() => void handleSubmitQuotation('DRAFT')}
+                        className="w-full rounded-full border border-[#383838] bg-[#0B0B0B] text-white py-3.5 px-5 text-xs sm:text-sm font-medium tracking-wide hover:border-white hover:bg-[#141414] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {submitIntent === 'DRAFT' ? 'Saving Draft...' : 'Save as Draft'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting || !resolvedArtworkId}
+                        onClick={() => void handleSubmitQuotation('SENT')}
+                        className="w-full rounded-full bg-white text-black py-3.5 px-5 text-xs sm:text-sm font-medium tracking-wide hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {submitIntent === 'SEND' ? 'Sending Quotation...' : 'Send Quotation'}
+                      </button>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={handleSafeClose}
+                        className="text-[11px] text-[#737373] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1346,50 +1547,78 @@ export default function QuotationFlowModal({
 
                   {/* Primary & Secondary Actions */}
                   <div className="space-y-3">
-                    {isBuyerViewer &&
-                      (activeQuotation.status === 'SENT' ||
-                        activeQuotation.status === 'DRAFT') && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => void handleBuyerAcceptOffer()}
-                          className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {submitting
-                            ? 'Accepting Quotation...'
-                            : 'Accept Quotation & Proceed to Payment'}
-                        </button>
-                      )}
-
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <button
-                        type="button"
-                        onClick={handleCopyQuotationLink}
-                        className="flex-1 rounded-full bg-white text-black py-3 px-5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        {copiedLink ? (
-                          <>
-                            <Check className="w-4 h-4 text-[#10B981]" />
-                            <span>Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-4 h-4" />
-                            <span>Copy Quotation Link</span>
-                          </>
+                    {activeQuotation.status === 'DRAFT' ? (
+                      <>
+                        <div className="border border-[#2A2A2A] bg-[#0B0B0B] rounded-xl px-4 py-3 text-xs text-[#A3A3A3]">
+                          This quotation is currently saved as a <strong className="text-white font-medium">DRAFT</strong> and has not been sent to the buyer yet.
+                        </div>
+                        {!isBuyerViewer && (
+                          <div className="flex flex-col sm:flex-row gap-3">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={handleSwitchDraftToEditMode}
+                              className="flex-1 rounded-full border border-[#383838] bg-[#0B0B0B] text-white py-3 px-5 text-xs font-medium hover:border-white hover:bg-[#141414] transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              Edit Draft
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => void handleSendDraftFromStep2()}
+                              className="flex-1 rounded-full bg-white text-black py-3 px-5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {submitIntent === 'SEND' ? 'Sending to Buyer...' : 'Send Quotation'}
+                            </button>
+                          </div>
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStep(3)}
-                        className="flex-1 rounded-full border border-[#333333] bg-black text-white py-3 px-5 text-xs hover:border-white transition-colors cursor-pointer"
-                      >
-                        Proceed to Payment Status →
-                      </button>
-                    </div>
-                    <p className="text-[10px] font-mono text-[#666666] text-center break-all">
-                      {shareLink}
-                    </p>
+                      </>
+                    ) : (
+                      <>
+                        {isBuyerViewer && activeQuotation.status === 'SENT' && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleBuyerAcceptOffer()}
+                            className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {submitting
+                              ? 'Accepting Quotation...'
+                              : 'Accept Quotation & Proceed to Payment'}
+                          </button>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row gap-3">
+                          <button
+                            type="button"
+                            onClick={handleCopyQuotationLink}
+                            className="flex-1 rounded-full bg-white text-black py-3 px-5 text-xs font-medium hover:bg-[#E5E5E5] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            {copiedLink ? (
+                              <>
+                                <Check className="w-4 h-4 text-[#10B981]" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-4 h-4" />
+                                <span>Copy Quotation Link</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStep(3)}
+                            className="flex-1 rounded-full border border-[#333333] bg-black text-white py-3 px-5 text-xs hover:border-white transition-colors cursor-pointer"
+                          >
+                            Proceed to Payment Status →
+                          </button>
+                        </div>
+                        <p className="text-[10px] font-mono text-[#666666] text-center break-all">
+                          {shareLink}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -1467,8 +1696,7 @@ export default function QuotationFlowModal({
                         <div className="space-y-3.5 text-xs">
                           <StellarNetworkAlert />
 
-                          {(activeQuotation.status === 'SENT' ||
-                            activeQuotation.status === 'DRAFT') && (
+                          {activeQuotation.status === 'SENT' && (
                             <button
                               type="button"
                               disabled={submitting}

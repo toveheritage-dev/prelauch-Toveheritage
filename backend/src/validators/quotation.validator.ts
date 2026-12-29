@@ -63,6 +63,7 @@ const baseQuotationFields = {
   expirationDate: z.coerce.date().optional(),
   additionalTerms: z.string().trim().max(2000).optional(),
   notes: z.string().trim().max(1000).optional(),
+  status: z.enum(['DRAFT', 'SENT']).optional(),
   sendImmediately: z.boolean().default(true),
 }
 
@@ -149,6 +150,9 @@ export const unifiedCreateQuotationSchema = z
 export const manageQuotationSchema = z
   .object({
     action: z.enum(['SEND', 'CANCEL', 'UPDATE_DRAFT']).default('SEND'),
+    artworkId: z.string().trim().min(1).optional(),
+    buyerId: z.string().trim().min(1).optional(),
+    buyerEmail: z.string().trim().email('Valid buyer email is required').toLowerCase().optional(),
     agreedPrice: z.coerce.number().positive().optional(),
     shippingFee: z.coerce.number().min(0).max(100_000_000).optional(),
     shippingFeeRecipient: z.enum(['SELLER', 'PLATFORM']).optional(),

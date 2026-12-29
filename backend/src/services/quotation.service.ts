@@ -285,7 +285,8 @@ export async function createCollectorQuotation(
     expirationDate?: Date
     additionalTerms?: string
     notes?: string
-    sendImmediately: boolean
+    status?: 'DRAFT' | 'SENT'
+    sendImmediately?: boolean
   }
 ) {
   const effectiveExpirationDate = resolveDefaultExpirationDate(input.expirationDate)
@@ -296,6 +297,9 @@ export async function createCollectorQuotation(
       'INVALID_EXPIRATION_DATE'
     )
   }
+
+  const targetStatus: QuotationStatus =
+    input.status ?? (input.sendImmediately === false ? 'DRAFT' : 'SENT')
 
   const isGalleryCollab = Boolean(input.isGalleryCollab)
   const settlementMode: SettlementMode = input.settlementMode ?? 'IMMEDIATE'
@@ -353,7 +357,7 @@ export async function createCollectorQuotation(
       sellerArtistId: null,
       sellerWalletAddress: creatorStellarPublicKey || getPublicThWalletKey(),
       createdByRole: 'COLLECTOR',
-      status: input.sendImmediately ? 'SENT' : 'DRAFT',
+      status: targetStatus,
       agreedPrice: breakdown.artworkPrice,
       shippingFee: breakdown.shippingFee,
       shippingFeeRecipient: breakdown.shippingFeeRecipient,
@@ -385,10 +389,13 @@ export async function createCollectorQuotation(
     actorId: collectorUserId,
     actorRole: 'COLLECTOR',
     actorName: creatorName,
-    action: 'QUOTATION_CREATED',
+    action: targetStatus === 'DRAFT' ? 'QUOTATION_DRAFT_SAVED' : 'QUOTATION_CREATED',
     entityType: 'QUOTATION',
     entityId: quotation.id,
-    summary: `Collector ${creatorName} issued ${quotation.quotationCode} (${settlementMode}${isGalleryCollab ? `, Collab ${galleryName}` : ''}) for "${artwork.title}" to ${buyer.email}`,
+    summary:
+      targetStatus === 'DRAFT'
+        ? `Collector ${creatorName} saved draft ${quotation.quotationCode} for "${artwork.title}" (not sent to buyer)`
+        : `Collector ${creatorName} issued ${quotation.quotationCode} (${settlementMode}${isGalleryCollab ? `, Collab ${galleryName}` : ''}) for "${artwork.title}" to ${buyer.email}`,
   })
 
   return quotation
@@ -414,7 +421,8 @@ export async function createBackofficeQuotation(
     expirationDate?: Date
     additionalTerms?: string
     notes?: string
-    sendImmediately: boolean
+    status?: 'DRAFT' | 'SENT'
+    sendImmediately?: boolean
   }
 ) {
   const effectiveExpirationDate = resolveDefaultExpirationDate(input.expirationDate)
@@ -425,6 +433,9 @@ export async function createBackofficeQuotation(
       'INVALID_EXPIRATION_DATE'
     )
   }
+
+  const targetStatus: QuotationStatus =
+    input.status ?? (input.sendImmediately === false ? 'DRAFT' : 'SENT')
 
   const isGalleryCollab = Boolean(input.isGalleryCollab)
   const settlementMode: SettlementMode = input.settlementMode ?? 'IMMEDIATE'
@@ -490,7 +501,7 @@ export async function createBackofficeQuotation(
       sellerArtistId,
       sellerWalletAddress: resolvedSellerWallet,
       createdByRole: 'BACKOFFICE',
-      status: input.sendImmediately ? 'SENT' : 'DRAFT',
+      status: targetStatus,
       agreedPrice: breakdown.artworkPrice,
       shippingFee: breakdown.shippingFee,
       shippingFeeRecipient: breakdown.shippingFeeRecipient,
@@ -521,10 +532,13 @@ export async function createBackofficeQuotation(
   logActivityAsync({
     actorId,
     actorRole: 'BACKOFFICE',
-    action: 'QUOTATION_CREATED',
+    action: targetStatus === 'DRAFT' ? 'QUOTATION_DRAFT_SAVED' : 'QUOTATION_CREATED',
     entityType: 'QUOTATION',
     entityId: quotation.id,
-    summary: `Backoffice issued ${quotation.quotationCode} (${settlementMode}${isGalleryCollab ? `, Collab ${galleryName}` : ''}) for "${artwork.title}" to ${buyer.email}`,
+    summary:
+      targetStatus === 'DRAFT'
+        ? `Backoffice saved draft ${quotation.quotationCode} for "${artwork.title}" (not sent to buyer)`
+        : `Backoffice issued ${quotation.quotationCode} (${settlementMode}${isGalleryCollab ? `, Collab ${galleryName}` : ''}) for "${artwork.title}" to ${buyer.email}`,
   })
 
   return quotation
@@ -547,6 +561,9 @@ export async function manageQuotation(
   actorRole: UserRole,
   input: {
     action: 'SEND' | 'CANCEL' | 'UPDATE_DRAFT'
+    artworkId?: string
+    buyerId?: string
+    buyerEmail?: string
     agreedPrice?: number
     shippingFee?: number
     shippingFeeRecipient?: ShippingFeeRecipient
@@ -560,7 +577,9 @@ export async function manageQuotation(
     where: { id: quotationId },
     include: {
       transaction: { select: { id: true, paymentStatus: true } },
-      artwork: { select: { currentOwnerType: true, currentOwnerId: true } },
+      artwork: {
+        select: { currentOwnerType: true, currentOwnerId: true, isLockedForTransaction: true },
+      },
     },
   })
 
@@ -620,6 +639,14 @@ export async function manageQuotation(
     return updated
   }
 
+  if (input.action === 'UPDATE_DRAFT' && quotation.status !== 'DRAFT') {
+    throw new AppError(
+      `Only DRAFT quotations can be edited (${quotation.status})`,
+      400,
+      'INVALID_STATUS_TRANSITION'
+    )
+  }
+
   if (quotation.status !== 'DRAFT' && quotation.status !== 'SENT') {
     throw new AppError(
       `Only DRAFT or SENT quotations can be updated (${quotation.status})`,
@@ -628,13 +655,38 @@ export async function manageQuotation(
     )
   }
 
+  if (input.expirationDate && input.expirationDate <= new Date()) {
+    throw new AppError(
+      'Expiration date must be in the future',
+      400,
+      'INVALID_EXPIRATION_DATE'
+    )
+  }
+
+  const targetArtworkId =
+    quotation.status === 'DRAFT' && input.artworkId ? input.artworkId : quotation.artworkId
+
+  if (quotation.status === 'DRAFT' && input.artworkId && input.artworkId !== quotation.artworkId) {
+    await assertActorCanCreateQuotationForArtwork({
+      actorId,
+      actorRole,
+      artworkId: targetArtworkId,
+    })
+  }
+
+  let targetBuyerId = quotation.buyerId
+  if (quotation.status === 'DRAFT' && (input.buyerId || input.buyerEmail)) {
+    const resolvedBuyer = await resolveBuyerAccount(input.buyerId, input.buyerEmail)
+    targetBuyerId = resolvedBuyer.id
+  }
+
   const nextPrice = input.agreedPrice ?? Number(quotation.agreedPrice)
   const nextShippingFee = input.shippingFee ?? Number(quotation.shippingFee ?? 0)
   const nextShippingRecipient =
     input.shippingFeeRecipient ?? quotation.shippingFeeRecipient ?? 'SELLER'
   const nextCurrency = (input.currency ?? quotation.currency) as 'XLM' | 'USDC'
-  const { breakdown } = await computeArtworkSmartContractBreakdown({
-    artworkId: quotation.artworkId,
+  const { artwork: targetArtwork, breakdown } = await computeArtworkSmartContractBreakdown({
+    artworkId: targetArtworkId,
     agreedPrice: nextPrice,
     shippingFee: nextShippingFee,
     shippingFeeRecipient: nextShippingRecipient,
@@ -645,9 +697,30 @@ export async function manageQuotation(
     settlementMode: quotation.settlementMode,
   })
 
+  if (targetArtwork.isLockedForTransaction) {
+    throw new AppError(
+      'This artwork is currently locked in an active transaction',
+      409,
+      'ARTWORK_LOCKED'
+    )
+  }
+
+  if (
+    targetArtwork.currentOwnerType === 'COLLECTOR' &&
+    targetBuyerId === targetArtwork.currentOwnerId
+  ) {
+    throw new AppError(
+      'Buyer cannot be the same as the current owner',
+      400,
+      'SELF_QUOTATION_NOT_ALLOWED'
+    )
+  }
+
   const updated = await prisma.quotation.update({
     where: { id: quotationId },
     data: {
+      artworkId: targetArtworkId,
+      buyerId: targetBuyerId,
       agreedPrice: breakdown.artworkPrice,
       shippingFee: breakdown.shippingFee,
       shippingFeeRecipient: breakdown.shippingFeeRecipient,
@@ -679,6 +752,62 @@ export async function manageQuotation(
   })
 
   return updated
+}
+
+export async function deleteDraftQuotation(
+  quotationId: string,
+  actorId: string,
+  actorRole: UserRole
+) {
+  const quotation = await prisma.quotation.findUnique({
+    where: { id: quotationId },
+    include: {
+      transaction: { select: { id: true } },
+      artwork: { select: { title: true, currentOwnerType: true, currentOwnerId: true } },
+    },
+  })
+
+  if (!quotation) {
+    throw new AppError('Quotation not found', 404, 'QUOTATION_NOT_FOUND')
+  }
+
+  if (
+    actorRole !== 'BACKOFFICE' &&
+    (quotation.sellerId !== actorId ||
+      quotation.artwork.currentOwnerType !== 'COLLECTOR' ||
+      quotation.artwork.currentOwnerId !== actorId)
+  ) {
+    throw new AppError(QUOTATION_CREATOR_FORBIDDEN_MESSAGE, 403, 'FORBIDDEN')
+  }
+
+  if (quotation.status !== 'DRAFT') {
+    throw new AppError(
+      'Only DRAFT quotations can be deleted. Use cancel for active quotations.',
+      400,
+      'ONLY_DRAFT_DELETABLE'
+    )
+  }
+
+  if (quotation.transaction) {
+    throw new AppError(
+      'Cannot delete a quotation that already has a linked transaction record',
+      409,
+      'TRANSACTION_EXISTS'
+    )
+  }
+
+  await prisma.quotation.delete({ where: { id: quotationId } })
+
+  logActivityAsync({
+    actorId,
+    actorRole,
+    action: 'QUOTATION_DRAFT_DELETED',
+    entityType: 'QUOTATION',
+    entityId: quotation.id,
+    summary: `${actorRole} deleted draft quotation ${quotation.quotationCode} for "${quotation.artwork.title}"`,
+  })
+
+  return { deleted: true, id: quotationId }
 }
 
 export async function buyerRespondQuotation(
@@ -748,9 +877,9 @@ export async function buyerRespondQuotation(
     )
   }
 
-  if (quotation.status !== 'SENT' && quotation.status !== 'DRAFT') {
+  if (quotation.status !== 'SENT') {
     throw new AppError(
-      `Quotation cannot be responded to from ${quotation.status} status`,
+      `Only SENT quotations can be responded to (current status: ${quotation.status})`,
       400,
       'INVALID_STATUS_TRANSITION'
     )
@@ -976,7 +1105,12 @@ export async function listQuotations(
       ...(role === 'BACKOFFICE'
         ? {}
         : {
-            OR: [{ buyerId: userId }, { sellerId: userId }],
+            OR: [
+              { sellerId: userId },
+              {
+                AND: [{ buyerId: userId }, { status: { not: 'DRAFT' } }],
+              },
+            ],
           }),
     },
     orderBy: { updatedAt: 'desc' },
@@ -1039,6 +1173,18 @@ export async function getQuotationByCode(
       'You are not authorized to view this private Quotation',
       403,
       'FORBIDDEN'
+    )
+  }
+
+  if (
+    row.status === 'DRAFT' &&
+    requesterRole !== 'BACKOFFICE' &&
+    row.sellerId !== requesterId
+  ) {
+    throw new AppError(
+      'This quotation is saved as a draft and has not been sent by the seller yet',
+      403,
+      'QUOTATION_DRAFT_PRIVATE'
     )
   }
 

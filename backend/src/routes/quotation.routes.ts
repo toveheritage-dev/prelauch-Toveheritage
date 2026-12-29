@@ -59,6 +59,12 @@ router.patch(
   quotationController.manageQuotation
 )
 
+router.delete(
+  '/:id',
+  requireRole('COLLECTOR', 'BACKOFFICE'),
+  quotationController.deleteDraftQuotation
+)
+
 router.patch(
   '/:id/respond',
   requireRole('COLLECTOR'),

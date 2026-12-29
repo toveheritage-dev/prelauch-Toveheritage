@@ -1,160 +1,239 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Menu, X } from 'lucide-react'
+import { MoreHorizontal, X, type LucideIcon } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
-import ToveMonogram from './ToveMonogram'
-import { FAST_MUSEUM_TRANSITION, MUSEUM_EASE } from '../utils/motion'
+import { FAST_MUSEUM_TRANSITION } from '../utils/motion'
+
+export interface DynamicIslandNavItem {
+  id: string
+  label: string
+  icon: LucideIcon
+  to?: string
+  active: boolean
+  badge?: number
+  onClick?: () => void
+  onPrefetch?: () => void
+}
 
 interface MobileDynamicIslandProps {
-  brandLabel?: string
-  activeLabel: string
-  statusDot?: 'connected' | 'warning' | 'idle'
-  statusText?: string | null
+  items: DynamicIslandNavItem[]
+  layoutId: string
   ariaLabel?: string
-  children: (close: () => void) => ReactNode
+  expandButtonLabel?: string
+  hidden?: boolean
+  renderExpanded?: (close: () => void) => ReactNode
+}
+
+const ISLAND_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.8,
 }
 
 export default function MobileDynamicIsland({
-  brandLabel = 'TOVE HERITAGE',
-  activeLabel,
-  statusDot = 'idle',
-  statusText,
-  ariaLabel = 'Toggle navigation menu',
-  children,
+  items,
+  layoutId,
+  ariaLabel = 'Mobile bottom navigation',
+  expandButtonLabel = 'More options',
+  hidden = false,
+  renderExpanded,
 }: MobileDynamicIslandProps) {
   const { pathname } = useLocation()
-  const [openState, setOpenState] = useState<{ open: boolean; path: string }>({
+  const [expandedState, setExpandedState] = useState<{ open: boolean; path: string }>({
     open: false,
     path: pathname,
   })
 
-  const isOpen = openState.open && openState.path === pathname
+  const hasSecondaryMenu = Boolean(renderExpanded)
+  const isExpanded =
+    hasSecondaryMenu && !hidden && expandedState.open && expandedState.path === pathname
 
-  useBodyScrollLock(isOpen)
+  useBodyScrollLock(isExpanded)
 
-  const toggleOpen = () => {
-    setOpenState((prev) => ({
+  const toggleExpanded = () => {
+    setExpandedState((prev) => ({
       open: !(prev.open && prev.path === pathname),
       path: pathname,
     }))
   }
 
-  const closeMenu = () => {
-    setOpenState({ open: false, path: pathname })
+  const closeExpanded = () => {
+    setExpandedState({ open: false, path: pathname })
   }
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isExpanded) return
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setOpenState({ open: false, path: pathname })
+        setExpandedState({ open: false, path: pathname })
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, pathname])
+  }, [isExpanded, pathname])
 
-  const dotColor =
-    statusDot === 'connected'
-      ? 'bg-emerald-400'
-      : statusDot === 'warning'
-        ? 'bg-amber-400'
-        : 'bg-[#525252]'
+  if (hidden) {
+    return null
+  }
 
   const islandTree = (
     <>
       <AnimatePresence>
-        {isOpen && (
+        {isExpanded && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.3, ease: MUSEUM_EASE }}
-            onClick={closeMenu}
-            className="md:hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-[3px] overflow-hidden overscroll-none"
+            transition={{ duration: 0.22 }}
+            onClick={closeExpanded}
+            className="md:hidden fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] overflow-hidden overscroll-none"
             aria-hidden="true"
           />
         )}
       </AnimatePresence>
 
-      <div className="md:hidden fixed bottom-[max(1rem,env(safe-area-inset-bottom))] inset-x-0 z-50 px-4 flex justify-center pointer-events-none">
+      <nav
+        aria-label={ariaLabel}
+        className="md:hidden fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)]"
+      >
         <motion.div
           layout
-          transition={{ duration: 0.45, ease: MUSEUM_EASE }}
-          className={`pointer-events-auto border backdrop-blur-2xl overflow-hidden shadow-[0_18px_50px_rgba(0,0,0,0.92)] ${
-            isOpen
-              ? 'w-full max-w-[360px] rounded-[28px] bg-[#090909]/95 border-[#2E2E2E]'
-              : 'rounded-full bg-[#0A0A0A]/92 border-[#2A2A2A]'
+          transition={ISLAND_SPRING}
+          className={`bg-neutral-950/85 backdrop-blur-xl border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.88)] overflow-hidden ${
+            isExpanded
+              ? 'w-[min(calc(100vw-2rem),360px)] rounded-3xl p-2'
+              : 'rounded-full p-1.5'
           }`}
         >
           <AnimatePresence initial={false}>
-            {isOpen && (
+            {isExpanded && renderExpanded && (
               <motion.div
-                key="island-panel"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
+                key="island-expanded-drawer"
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.98 }}
                 transition={FAST_MUSEUM_TRANSITION}
                 data-lenis-prevent
-                className="px-5 pt-5 pb-3 max-h-[68vh] overflow-y-auto overscroll-contain"
+                className="px-2 pt-1.5 pb-3 mb-2 border-b border-white/10 max-h-[60dvh] overflow-y-auto overscroll-contain"
               >
-                {children(closeMenu)}
+                {renderExpanded(closeExpanded)}
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Anchored Bottom Dynamic Island Trigger Bar */}
-          <div
-            className={`flex items-center justify-between gap-3 ${
-              isOpen
-                ? 'px-4 py-3 border-t border-[#1A1A1A] bg-[#060606]/90'
-                : 'pl-4 pr-2 py-2'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={toggleOpen}
-              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
-              aria-label={ariaLabel}
-              aria-expanded={isOpen}
-            >
-              <ToveMonogram
-                className="w-3.5 h-4 shrink-0"
-                color={isOpen ? '#FFFFFF' : '#D4D4D4'}
-              />
-              <span className="text-[10px] uppercase tracking-[0.18em] text-white font-light truncate max-w-[140px]">
-                {isOpen ? brandLabel : activeLabel}
-              </span>
+          <div className="flex items-center justify-between gap-0.5 sm:gap-1">
+            <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+              {items.map((item) => {
+                const Icon = item.icon
+                const content = (
+                  <>
+                    {item.active && (
+                      <motion.span
+                        layoutId={layoutId}
+                        transition={{
+                          type: 'spring',
+                          stiffness: 440,
+                          damping: 32,
+                          mass: 0.7,
+                        }}
+                        className="absolute inset-0 rounded-full bg-white shadow-sm"
+                      />
+                    )}
+                    <span
+                      className={`relative z-10 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                        item.active
+                          ? 'text-black font-medium'
+                          : 'text-[#A3A3A3] hover:text-white font-light'
+                      }`}
+                    >
+                      <span className="relative inline-flex">
+                        <Icon className="w-4 h-4 stroke-[1.75]" />
+                        {typeof item.badge === 'number' && item.badge > 0 && (
+                          <span
+                            className={`absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full text-[8px] font-mono font-semibold flex items-center justify-center leading-none ${
+                              item.active
+                                ? 'bg-black text-white'
+                                : 'bg-white text-black'
+                            }`}
+                          >
+                            {item.badge > 9 ? '9+' : item.badge}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[9px] leading-none tracking-normal sm:tracking-[0.03em] whitespace-nowrap">
+                        {item.label}
+                      </span>
+                    </span>
+                  </>
+                )
 
-              {!isOpen && (
-                <>
-                  <span className="w-px h-3.5 bg-[#262626] shrink-0" />
-                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono text-[#A3A3A3] shrink-0">
-                    <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
-                    <span>{statusText || 'MENU'}</span>
-                  </span>
-                </>
-              )}
-            </button>
+                const baseClass =
+                  'relative flex items-center justify-center rounded-full px-2 sm:px-3.5 py-2 min-w-[48px] sm:min-w-[60px] cursor-pointer select-none'
 
-            <button
-              type="button"
-              onClick={toggleOpen}
-              aria-label={isOpen ? 'Close navigation menu' : ariaLabel}
-              aria-expanded={isOpen}
-              className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0 hover:bg-[#E5E5E5] active:scale-95 transition-all cursor-pointer"
-            >
-              {isOpen ? (
-                <X className="w-4 h-4 stroke-[1.75]" />
-              ) : (
-                <Menu className="w-4 h-4 stroke-[1.75]" />
-              )}
-            </button>
+                if (item.to) {
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.to}
+                      onMouseEnter={item.onPrefetch}
+                      onFocus={item.onPrefetch}
+                      onClick={() => {
+                        item.onClick?.()
+                        closeExpanded()
+                      }}
+                      className={baseClass}
+                      aria-current={item.active ? 'page' : undefined}
+                    >
+                      {content}
+                    </Link>
+                  )
+                }
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      item.onClick?.()
+                      closeExpanded()
+                    }}
+                    className={baseClass}
+                    aria-current={item.active ? 'page' : undefined}
+                  >
+                    {content}
+                  </button>
+                )
+              })}
+            </div>
+
+            {hasSecondaryMenu && (
+              <>
+                <span className="w-px h-6 bg-white/15 mx-0.5 shrink-0" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={toggleExpanded}
+                  aria-label={isExpanded ? 'Close extra options' : expandButtonLabel}
+                  aria-expanded={isExpanded}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    isExpanded
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {isExpanded ? (
+                    <X className="w-4 h-4 stroke-[1.75]" />
+                  ) : (
+                    <MoreHorizontal className="w-4 h-4 stroke-[1.75]" />
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </motion.div>
-      </div>
+      </nav>
     </>
   )
 

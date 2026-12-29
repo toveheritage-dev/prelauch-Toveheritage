@@ -119,7 +119,7 @@ export default function ArtworkDetailPage() {
 
   if (!artwork) {
     return (
-      <div className="bg-black text-white min-h-screen pt-24 md:pt-28 pb-24">
+      <div className="bg-black text-white min-h-screen pt-16 md:pt-28 pb-28 md:pb-24">
         <div className="max-w-[1280px] mx-auto px-6 md:px-12">
           <button
             type="button"
@@ -185,7 +185,7 @@ export default function ArtworkDetailPage() {
   }
 
   return (
-    <div className="bg-black text-white min-h-screen pt-24 md:pt-28 pb-24">
+    <div className="bg-black text-white min-h-screen pt-16 md:pt-28 pb-28 md:pb-24">
       <div className="max-w-[1280px] mx-auto px-6 md:px-12">
         <button
           type="button"
@@ -648,7 +648,7 @@ export default function ArtworkDetailPage() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35, ease: MUSEUM_EASE }}
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
                 onClick={() => setAskModalOpen(false)}
               >
                 <motion.div

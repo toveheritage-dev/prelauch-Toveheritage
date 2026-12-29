@@ -74,6 +74,15 @@ export const manageQuotation = asyncHandler(async (req: Request, res: Response) 
   res.status(200).json({ success: true, data: quotation })
 })
 
+export const deleteDraftQuotation = asyncHandler(async (req: Request, res: Response) => {
+  const result = await quotationService.deleteDraftQuotation(
+    req.params.id,
+    req.user!.sub,
+    req.user!.role
+  )
+  res.status(200).json({ success: true, data: result })
+})
+
 export const respondQuotation = asyncHandler(async (req: Request, res: Response) => {
   const quotation = await quotationService.buyerRespondQuotation(
     req.params.id,
