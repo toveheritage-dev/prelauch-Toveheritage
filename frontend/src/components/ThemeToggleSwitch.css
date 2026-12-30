@@ -4,7 +4,7 @@
  */
 
 .th-uiverse-switch {
-  font-size: 17px;
+  font-size: 9px; /* Menghasilkan ukuran 31.5px x 18px, sejajar tinggi teks Navbar */
   position: relative;
   display: inline-block;
   width: 3.5em;
@@ -28,16 +28,16 @@
   right: 0;
   bottom: 0;
   background-color: #ccc;
-  box-shadow: inset 2px 5px 10px rgba(0, 0, 0, 0.3);
+  box-shadow: inset 1px 3px 6px rgba(0, 0, 0, 0.3);
   transition: 0.4s;
-  border-radius: 5px;
+  border-radius: 3px;
 }
 
 .th-uiverse-slider:before {
   position: absolute;
   content: "";
   height: 1.4em;
-  width: 0.1em;
+  width: 1.5px; /* Dikunci di 1.5px agar garis tetap tajam di ukuran kecil */
   border-radius: 0px;
   left: 0.3em;
   bottom: 0.3em;
@@ -47,16 +47,16 @@
 
 .th-uiverse-switch input:checked + .th-uiverse-slider {
   background-color: #171717;
-  box-shadow: inset 2px 5px 10px rgb(0, 0, 0);
+  box-shadow: inset 1px 3px 6px rgb(0, 0, 0);
 }
 
 .th-uiverse-switch input:checked + .th-uiverse-slider:before {
-  transform: translateX(2.8em) rotate(360deg);
+  transform: translateX(2.73em) rotate(360deg);
 }
 
 .th-uiverse-switch input:focus-visible + .th-uiverse-slider {
   outline: 1px solid rgba(255, 255, 255, 0.65);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
