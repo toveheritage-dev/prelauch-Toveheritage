@@ -1,129 +1,67 @@
 /*
- * Inspired by Uiverse.io by Praashoo7 - https://uiverse.io/Praashoo7/angry-starfish-78
+ * From Uiverse.io by Praashoo7 - https://uiverse.io/Praashoo7/angry-starfish-78
  * MIT License, Copyright (c) Praashoo7 (Prashant)
- * Variant: V5 — Slimline Elastic Bar (Flat Monochrome, No Icons)
  */
 
-.th-slimline-switch {
+.th-uiverse-switch {
+  font-size: 17px;
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 52px;
-  height: 20px;
-  padding: 0;
-  margin: 0;
-  box-sizing: border-box;
-  border-radius: 999px;
+  display: inline-block;
+  width: 3.5em;
+  height: 2em;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.th-uiverse-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.th-uiverse-slider {
+  position: absolute;
   cursor: pointer;
-  outline: none;
-  appearance: none;
-  -webkit-appearance: none;
-  background-color: #141414;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  transition: background-color 0.3s ease, border-color 0.3s ease;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: #ccc;
+  box-shadow: inset 2px 5px 10px rgba(0, 0, 0, 0.3);
+  transition: 0.4s;
+  border-radius: 5px;
 }
 
-.th-slimline-switch:hover {
-  border-color: rgba(255, 255, 255, 0.55);
+.th-uiverse-slider:before {
+  position: absolute;
+  content: "";
+  height: 1.4em;
+  width: 0.1em;
+  border-radius: 0px;
+  left: 0.3em;
+  bottom: 0.3em;
+  background-color: white;
+  transition: 0.4s;
 }
 
-.th-slimline-switch:focus-visible {
+.th-uiverse-switch input:checked + .th-uiverse-slider {
+  background-color: #171717;
+  box-shadow: inset 2px 5px 10px rgb(0, 0, 0);
+}
+
+.th-uiverse-switch input:checked + .th-uiverse-slider:before {
+  transform: translateX(2.8em) rotate(360deg);
+}
+
+.th-uiverse-switch input:focus-visible + .th-uiverse-slider {
   outline: 1px solid rgba(255, 255, 255, 0.65);
   outline-offset: 3px;
 }
 
-/* Light Mode Track */
-.th-slimline-switch.is-light {
-  background-color: #E8E8E3;
-  border-color: rgba(11, 11, 11, 0.28);
-}
-
-.th-slimline-switch.is-light:hover {
-  border-color: rgba(11, 11, 11, 0.55);
-}
-
-.th-slimline-switch.is-light:focus-visible {
-  outline-color: rgba(11, 11, 11, 0.65);
-}
-
-/* Bar Indikator Datar (Inner width track = 50px) */
-.th-slimline-bar {
-  position: absolute;
-  top: 50%;
-  left: 5px;
-  width: 16px;
-  height: 6px;
-  border-radius: 999px;
-  background-color: #F2F2F2;
-  transform: translateY(-50%);
-  pointer-events: none;
-  transition: width 0.18s ease, left 0.18s ease, background-color 0.3s ease;
-}
-
-/* Posisi Light Mode (Kanan: 50 - 5 - 16 = 29px) */
-.th-slimline-switch.is-light .th-slimline-bar {
-  left: 29px;
-  background-color: #0B0B0B;
-}
-
-/* Efek Tekan Mikro (Tactile Stretch saat ditekan) */
-.th-slimline-switch:active:not(.anim-to-right):not(.anim-to-left) .th-slimline-bar {
-  width: 21px;
-}
-
-.th-slimline-switch.is-light:active:not(.anim-to-right):not(.anim-to-left) .th-slimline-bar {
-  left: 24px;
-  width: 21px;
-}
-
-/* Animasi Melar Elastis Saat Switch */
-.th-slimline-switch.anim-to-right .th-slimline-bar {
-  animation: thElasticToRight 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.th-slimline-switch.anim-to-left .th-slimline-bar {
-  animation: thElasticToLeft 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes thElasticToRight {
-  0% {
-    left: 5px;
-    width: 16px;
-  }
-  45% {
-    left: 9px;
-    width: 32px;
-  }
-  100% {
-    left: 29px;
-    width: 16px;
-  }
-}
-
-@keyframes thElasticToLeft {
-  0% {
-    left: 29px;
-    width: 16px;
-  }
-  45% {
-    left: 9px;
-    width: 32px;
-  }
-  100% {
-    left: 5px;
-    width: 16px;
-  }
-}
-
-/* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
-  .th-slimline-switch,
-  .th-slimline-bar {
+  .th-uiverse-slider,
+  .th-uiverse-slider:before {
     transition: none;
-  }
-
-  .th-slimline-switch.anim-to-right .th-slimline-bar,
-  .th-slimline-switch.anim-to-left .th-slimline-bar {
-    animation: none;
   }
 }

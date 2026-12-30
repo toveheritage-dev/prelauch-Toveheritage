@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import castelliWarhol from '../assets/castelli-warhol.jpg'
+import monaUnboxing from '../assets/mona-unboxing.jpg'
+import monaAdministration from '../assets/mona-administration.jpg'
 import InteractiveHeroOrb from '../components/InteractiveHeroOrb'
-import InformationCtaCarousel from '../components/InformationCtaCarousel'
 import {
   observeSlowRevealElements,
   slowScrollToElementId,
@@ -84,7 +85,7 @@ export default function InformationPage() {
         </p>
       </section>
 
-      {/* 4. CTA Section (#contact) — Continuous Curatorial Carousel (1 screen = 1 section) */}
+      {/* 4. CTA Section (#contact) — Asymmetric 2-Photo Grid */}
       <section
         id="contact"
         ref={ctaRef}
@@ -94,7 +95,26 @@ export default function InformationPage() {
           Be among the first to become part of an evolving art ecosystem.
         </p>
 
-        <InformationCtaCarousel />
+        <div className="th-pub-pair w-full">
+          <div className="th-pub-pair-item th-photo-scrim">
+            <img
+              src={monaUnboxing}
+              alt="Archival unpacking of a curated artwork"
+              loading="eager"
+              decoding="async"
+              className="w-full h-full object-cover grayscale block"
+            />
+          </div>
+          <div className="th-pub-pair-item th-photo-scrim">
+            <img
+              src={monaAdministration}
+              alt="Curatorial gallery team welcoming an exhibition artwork"
+              loading="eager"
+              decoding="async"
+              className="w-full h-full object-cover grayscale block"
+            />
+          </div>
+        </div>
       </section>
     </div>
   )

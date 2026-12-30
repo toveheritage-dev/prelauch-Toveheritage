@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { AlertTriangle, Home, Info, Mail, Palette, ShieldCheck, User } from 'lucide-react'
+import { AlertTriangle, Info, Mail, Palette, ShieldCheck, User } from 'lucide-react'
 import toveLogo from '../assets/tove-logo.png'
 import { useAuth } from '../context/useAuth'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
@@ -20,34 +20,72 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
   const { user, isAuthenticated } = useAuth()
   const { isWrongNetwork, walletError } = useStellarWallet()
   const contactBtnRef = useRef<HTMLButtonElement | null>(null)
-  const [isScrolledDown, setIsScrolledDown] = useState(false)
+  const lastScrollYRef = useRef(0)
+  const [headerScrollState, setHeaderScrollState] = useState<{
+    transparent: boolean
+    path: string
+  }>({ transparent: false, path: location.pathname })
+
+  const isHeaderTransparent =
+    headerScrollState.transparent && headerScrollState.path === location.pathname
 
   useEffect(() => {
-    const syncScroll = () => {
+    const initialY = Math.max(window.scrollY || 0, 0)
+    lastScrollYRef.current = initialY
+
+    const handleScroll = () => {
       if (document.body.classList.contains('modal-open')) return
-      setIsScrolledDown(window.scrollY > 10)
+      const currentY = Math.max(window.scrollY || 0, 0)
+      const delta = currentY - lastScrollYRef.current
+
+      if (currentY <= 10) {
+        setHeaderScrollState((prev) =>
+          prev.transparent || prev.path !== location.pathname
+            ? { transparent: false, path: location.pathname }
+            : prev
+        )
+        lastScrollYRef.current = currentY
+        return
+      }
+
+      if (Math.abs(delta) <= 6) {
+        return
+      }
+
+      if (delta > 6) {
+        setHeaderScrollState((prev) =>
+          prev.transparent && prev.path === location.pathname
+            ? prev
+            : { transparent: true, path: location.pathname }
+        )
+      } else if (delta < -6) {
+        setHeaderScrollState((prev) =>
+          !prev.transparent && prev.path === location.pathname
+            ? prev
+            : { transparent: false, path: location.pathname }
+        )
+      }
+
+      lastScrollYRef.current = currentY
     }
 
-    syncScroll()
-    window.addEventListener('scroll', syncScroll, { passive: true })
+    window.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
-      window.removeEventListener('scroll', syncScroll)
+      window.removeEventListener('scroll', handleScroll)
     }
   }, [location.pathname])
 
-  const isBeranda = location.pathname === '/home'
   const isInformation = location.pathname === '/' || location.pathname === '/information'
   const isArtists =
     location.pathname.startsWith('/artists') ||
     location.pathname.startsWith('/artworks')
+  const isContactRoute = location.pathname.startsWith('/contact')
 
   const handleLogoClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (isBeranda) {
+    if (isInformation) {
       e.preventDefault()
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      return
     }
-    window.scrollTo(0, 0)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const accountTarget = !isAuthenticated
@@ -74,13 +112,6 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
         ? 'Open My Vault'
         : 'Complete Profile & KYC'
 
-  const isNavActive = (itemPath: string) => {
-    if (itemPath === '/artists') {
-      return isArtists
-    }
-    return location.pathname.startsWith(itemPath)
-  }
-
   const accountMobileLabel = !isAuthenticated
     ? 'Login/Signup'
     : user?.role === 'BACKOFFICE'
@@ -90,14 +121,6 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
         : 'Complete KYC'
 
   const publicMobileItems: DynamicIslandNavItem[] = [
-    {
-      id: 'home',
-      label: 'Home',
-      icon: Home,
-      to: '/home',
-      active: !isContactOpen && isBeranda,
-      onPrefetch: prefetchGalleryCore,
-    },
     {
       id: 'information',
       label: 'Information',
@@ -117,7 +140,7 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
       id: 'contact',
       label: 'Contact',
       icon: Mail,
-      active: isContactOpen || isNavActive('/contact'),
+      active: isContactOpen || isContactRoute,
       onClick: () => onOpenContact?.(null),
     },
     {
@@ -129,25 +152,26 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
     },
   ]
 
-  const desktopLinkClass =
-    'text-[12px] lg:text-[13px] font-normal tracking-[0.1em] uppercase text-white no-underline hover:opacity-70 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4 whitespace-nowrap'
+  const desktopLinkBase =
+    'text-[12px] lg:text-[13px] font-normal tracking-[0.1em] uppercase text-white no-underline border-0 bg-transparent rounded-none ring-0 p-0 transition-opacity duration-200 whitespace-nowrap outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-current focus-visible:outline-offset-4'
+
+  const logoLinkClass =
+    'block shrink-0 border-0 bg-transparent rounded-none ring-0 p-0 hover:opacity-80 transition-opacity outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-current focus-visible:outline-offset-4'
 
   return (
     <>
       <header
-        className={`th-pub-scope th-pub-header transition-all duration-300 ease-out ${
-          isScrolledDown ? 'th-pub-header--scrolled' : 'th-pub-header--at-top'
+        className={`th-pub-scope th-pub-header ${
+          isHeaderTransparent ? 'th-pub-header--scrolled' : 'th-pub-header--at-top'
         }`}
       >
         {/* Compact Mobile Top Bar (< md) */}
         <div className="flex md:hidden items-center justify-between h-[58px] px-5">
           <Link
-            to="/home"
+            to="/"
             onClick={handleLogoClick}
-            onMouseEnter={prefetchGalleryCore}
-            aria-current={isBeranda ? 'page' : undefined}
-            aria-label="Tove Heritage Home"
-            className="block shrink-0 hover:opacity-80 transition-opacity"
+            aria-label="Tove Heritage Information"
+            className={logoLinkClass}
           >
             <img
               src={toveLogo}
@@ -161,7 +185,7 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
           <Link
             to={accountTarget}
             title={accountTitle}
-            className="text-[11px] font-normal tracking-[0.1em] uppercase text-white no-underline hover:opacity-70 transition-opacity whitespace-nowrap"
+            className="text-[11px] font-normal tracking-[0.1em] uppercase text-white no-underline border-0 bg-transparent rounded-none opacity-85 hover:opacity-100 transition-opacity whitespace-nowrap outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-current focus-visible:outline-offset-4"
           >
             {accountLabel}
           </Link>
@@ -171,12 +195,10 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
         <div className="hidden md:flex max-w-7xl mx-auto w-full px-6 lg:px-10 h-[76px] items-center justify-between gap-4">
           <div className="flex items-center gap-6 lg:gap-8 min-w-0">
             <Link
-              to="/home"
+              to="/"
               onClick={handleLogoClick}
-              onMouseEnter={prefetchGalleryCore}
-              aria-current={isBeranda ? 'page' : undefined}
-              aria-label="Tove Heritage Home"
-              className="block shrink-0 hover:opacity-80 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4"
+              aria-label="Tove Heritage Information"
+              className={logoLinkClass}
             >
               <img
                 src={toveLogo}
@@ -190,7 +212,7 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
             <Link
               to={accountTarget}
               title={accountTitle}
-              className={desktopLinkClass}
+              className={`${desktopLinkBase} opacity-80 hover:opacity-100`}
             >
               {accountLabel}
             </Link>
@@ -205,7 +227,11 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
               onMouseEnter={prefetchGalleryCore}
               onFocus={prefetchGalleryCore}
               aria-current={!isContactOpen && isArtists ? 'page' : undefined}
-              className={desktopLinkClass}
+              className={`${desktopLinkBase} ${
+                !isContactOpen && isArtists
+                  ? 'opacity-100'
+                  : 'opacity-70 hover:opacity-100'
+              }`}
             >
               The Artists
             </Link>
@@ -219,7 +245,11 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
                 }
               }}
               aria-current={!isContactOpen && isInformation ? 'page' : undefined}
-              className={desktopLinkClass}
+              className={`${desktopLinkBase} ${
+                !isContactOpen && isInformation
+                  ? 'opacity-100'
+                  : 'opacity-70 hover:opacity-100'
+              }`}
             >
               Information
             </Link>
@@ -228,7 +258,11 @@ export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarP
               ref={contactBtnRef}
               type="button"
               onClick={(e) => onOpenContact?.(e.currentTarget)}
-              className={`${desktopLinkClass} bg-transparent border-0 p-0 cursor-pointer`}
+              className={`${desktopLinkBase} cursor-pointer ${
+                isContactOpen || isContactRoute
+                  ? 'opacity-100'
+                  : 'opacity-70 hover:opacity-100'
+              }`}
             >
               Contact
             </button>

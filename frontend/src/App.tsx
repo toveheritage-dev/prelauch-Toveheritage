@@ -20,7 +20,6 @@ import SmoothScrollManager from './components/SmoothScrollManager'
 import ArtistsPage from './pages/ArtistsPage'
 import ArtistDetailPage from './pages/ArtistDetailPage'
 import ArtworkDetailPage from './pages/ArtworkDetailPage'
-import HomePage from './pages/HomePage'
 import InformationPage from './pages/InformationPage'
 import ContactPage from './pages/ContactPage'
 import AuthPage from './pages/AuthPage'
@@ -73,7 +72,6 @@ function AppShell() {
   const showPublicNavbar = !isStandaloneShell
   const showPublicFooter =
     location.pathname === '/' ||
-    location.pathname === '/home' ||
     isArtistPage ||
     location.pathname === '/information' ||
     location.pathname === '/contact'
@@ -94,11 +92,10 @@ function AppShell() {
       <main className="flex-1">
         <Routes>
           <Route path="/" element={<InformationPage />} />
-          <Route path="/home" element={<HomePage />} />
           <Route path="/artists" element={<ArtistsPage />} />
           <Route path="/artists/:slug" element={<ArtistDetailPage />} />
           <Route path="/artworks/:id" element={<ArtworkDetailPage />} />
-          <Route path="/information" element={<InformationPage />} />
+          <Route path="/information" element={<Navigate to="/" replace />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/login" element={<AuthPage key="login" mode="login" />} />
           <Route path="/signup" element={<AuthPage key="signup" mode="signup" />} />

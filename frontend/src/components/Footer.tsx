@@ -1,9 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Compass } from 'lucide-react'
-import toveFooterEye from '../assets/tove-footer-eye.jpg'
-import toveFooterMask from '../assets/tove-footer-mask.png'
-import { observeSlowRevealElements } from '../utils/publicEditorialScroll'
 import '../styles/publicEditorial.css'
 
 interface FooterProps {
@@ -11,19 +7,14 @@ interface FooterProps {
 }
 
 export default function Footer({ fullScreen = false }: FooterProps) {
-  const footerRef = useRef<HTMLElement | null>(null)
-
-  useEffect(() => {
-    return observeSlowRevealElements([footerRef.current])
-  }, [])
+  const location = useLocation()
 
   const footerLinkClass =
-    'inline-flex items-center gap-3.5 text-white no-underline text-[18px] leading-none font-normal uppercase tracking-[0.04em] hover:opacity-70 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4'
+    'inline-flex items-center gap-3.5 text-white no-underline text-[18px] leading-none font-normal uppercase tracking-[0.04em] hover:opacity-70 transition-opacity outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4'
 
   return (
     <footer
-      ref={footerRef}
-      className={`th-pub-scope th-pub-rv bg-[#0B0B0B] text-white border-t-0 px-[clamp(24px,4.6vw,60px)] ${
+      className={`th-pub-scope relative z-10 opacity-100 visible bg-[#0B0B0B] text-white border-t-0 px-[clamp(24px,4.6vw,60px)] ${
         fullScreen
           ? 'min-h-[100dvh] flex flex-col justify-center py-20 pb-[max(7rem,calc(6rem+env(safe-area-inset-bottom)))] md:py-24'
           : 'pt-[clamp(64px,7vw,96px)] pb-[max(clamp(96px,11vw,160px),calc(7rem+env(safe-area-inset-bottom)))] md:pb-[clamp(96px,11vw,160px)]'
@@ -79,7 +70,12 @@ export default function Footer({ fullScreen = false }: FooterProps) {
             <li>
               <Link
                 to="/"
-                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                onClick={(e) => {
+                  if (location.pathname === '/' || location.pathname === '/information') {
+                    e.preventDefault()
+                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }}
                 className={footerLinkClass}
               >
                 <Compass className="w-5 h-5 shrink-0 stroke-[1.75]" aria-hidden="true" />
@@ -93,21 +89,21 @@ export default function Footer({ fullScreen = false }: FooterProps) {
         <div className="th-pub-foot-art">
           <div
             className="th-pub-eye-box"
-            style={{ backgroundImage: `url(${toveFooterEye})` }}
+            style={{ backgroundImage: 'url(/footer-eye.jpg)' }}
             role="img"
             aria-label="Tove Heritage logo cut out over an abstract eye photograph"
           >
             <div
               className="th-pub-eye-veil"
               style={{
-                maskImage: `url(${toveFooterMask})`,
-                WebkitMaskImage: `url(${toveFooterMask})`,
+                maskImage: 'url(/footer-logo-mask.png)',
+                WebkitMaskImage: 'url(/footer-logo-mask.png)',
               }}
             />
           </div>
         </div>
 
-        {/* Right Column: Gallery Address & Lowercase Direct Email */}
+        {/* Right Column: Gallery Address & Direct Email */}
         <div className="th-pub-foot-right grid gap-[18px] text-[clamp(14px,1.2vw,17px)] uppercase tracking-[0.02em] leading-[1.5]">
           <address className="not-italic m-0">
             Ship’s Cabin Gallery
@@ -116,7 +112,7 @@ export default function Footer({ fullScreen = false }: FooterProps) {
           </address>
           <a
             href="mailto:zufarromeo@toveheritage.org"
-            className="normal-case text-white no-underline hover:opacity-70 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4"
+            className="normal-case text-white no-underline hover:opacity-70 transition-opacity outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4"
           >
             zufarromeo@toveheritage.org
           </a>
