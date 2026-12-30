@@ -94,3 +94,65 @@ export const searchBuyersQuerySchema = z.object({
   artworkId: z.string().trim().max(120).optional(),
   limit: z.coerce.number().int().min(1).max(30).optional().default(12),
 })
+
+function isValidCollectorContactLink(value: string): boolean {
+  if (value === '') return true
+  if (/\s/.test(value)) return false
+  try {
+    const parsed = new URL(value)
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'wa.me' || parsed.hostname === 't.me') &&
+      parsed.pathname.replace(/\//g, '').length > 0
+    )
+  } catch {
+    return false
+  }
+}
+
+export const profileUpdateSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .regex(
+        /^[a-z0-9._]{3,30}$/,
+        'Username must be 3–30 characters using lowercase letters, numbers, dots, or underscores'
+      )
+      .optional(),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email('Please enter a valid email address')
+      .max(160)
+      .optional(),
+    contactLink: z
+      .preprocess(
+        (val) => (val === null ? '' : typeof val === 'string' ? val.trim() : val),
+        z
+          .string()
+          .max(300)
+          .refine(isValidCollectorContactLink, {
+            message:
+              'Contact link must start with https://wa.me/ or https://t.me/ (or leave empty to clear)',
+          })
+      )
+      .optional(),
+    whatsappLink: z
+      .preprocess(
+        (val) => (val === null ? '' : typeof val === 'string' ? val.trim() : val),
+        z
+          .string()
+          .max(300)
+          .refine(isValidCollectorContactLink, {
+            message:
+              'Contact link must start with https://wa.me/ or https://t.me/ (or leave empty to clear)',
+          })
+      )
+      .optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one profile field must be provided',
+  })

@@ -16,6 +16,7 @@ import {
   omitArtworkPricing,
   serializeCollectorProfile,
 } from '../utils/serializers'
+import { profileUpdateSchema } from '../validators/user.validator'
 import { signAccessToken } from '../utils/jwt'
 import { prisma } from '../utils/prisma'
 
@@ -497,6 +498,64 @@ test('Public artwork redaction hides pricing & Collector Profile strictly strips
       }),
     })
     assert.equal(badShortChangePwd.status, 400)
+
+    // Profile & Security endpoints (/api/profile & /api/auth/password)
+    const validProfilePatch = profileUpdateSchema.safeParse({
+      username: 'aria.mahendra_01',
+      email: 'aria@toveheritage.org',
+      contactLink: 'https://t.me/aria_mahendra',
+    })
+    assert.equal(validProfilePatch.success, true)
+
+    const validClearContact = profileUpdateSchema.safeParse({ contactLink: '' })
+    assert.equal(validClearContact.success, true)
+
+    for (const invalidProfileInput of [
+      { username: '@aria.mahendra' },
+      { username: 'Aria' },
+      { username: 'ab' },
+      { email: 'not-an-email' },
+      { contactLink: 'https://instagram.com/aria' },
+      { contactLink: 'http://wa.me/628111000101' },
+      { stellarPublicKey: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF' },
+    ]) {
+      const parsed = profileUpdateSchema.safeParse(invalidProfileInput)
+      assert.equal(parsed.success, false)
+    }
+
+    const unauthProfileGet = await fetch(`${srv.baseUrl}/api/profile`)
+    assert.equal(unauthProfileGet.status, 401)
+
+    const badProfilePatch = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${collectorToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ contactLink: 'https://evil.example/chat' }),
+    })
+    assert.equal(badProfilePatch.status, 400)
+
+    const unauthAuthPassword = await fetch(`${srv.baseUrl}/api/auth/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword: 'old', newPassword: 'NewPassword123!' }),
+    })
+    assert.equal(unauthAuthPassword.status, 401)
+
+    const badShortAuthPassword = await fetch(`${srv.baseUrl}/api/auth/password`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${collectorToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        currentPassword: 'oldPassword',
+        newPassword: 'short',
+        confirmPassword: 'short',
+      }),
+    })
+    assert.equal(badShortAuthPassword.status, 400)
 
     // Split-Modal endpoints enforce auth, strict gallery split sum=100, and immediate wallet requirement
     const unauthSearchBuyers = await fetch(`${srv.baseUrl}/api/users/search-buyers?q=marcus`)
@@ -1081,7 +1140,7 @@ test('POST /api/uploads/image enforces BACKOFFICE RBAC and serves uploaded image
     // 2. Collector blocked
     const collectorToken = signAccessToken({
       sub: 'upload-test-collector',
-      email: 'collector1@toveheritage.com',
+      email: 'collector1@toveheritage.org',
       role: 'COLLECTOR',
     })
     const collectorRes = await fetch(`${srv.baseUrl}/api/uploads/image`, {
@@ -1093,7 +1152,7 @@ test('POST /api/uploads/image enforces BACKOFFICE RBAC and serves uploaded image
     // 3. Backoffice allowed: uploads valid 1x1 PNG and can fetch via /uploads/...
     const backofficeToken = signAccessToken({
       sub: 'upload-test-admin',
-      email: 'admin@toveheritage.com',
+      email: 'admin@toveheritage.org',
       role: 'BACKOFFICE',
     })
     const tinyPngBytes = Buffer.from(
@@ -1136,12 +1195,12 @@ test('Backoffice user, collector, overview, provenance & buyer endpoints expose 
   try {
     const collectorToken = signAccessToken({
       sub: 'col-check-1',
-      email: 'collector1@toveheritage.com',
+      email: 'collector1@toveheritage.org',
       role: 'COLLECTOR',
     })
     const backofficeToken = signAccessToken({
       sub: 'bo-check-1',
-      email: 'admin@toveheritage.com',
+      email: 'admin@toveheritage.org',
       role: 'BACKOFFICE',
     })
 
@@ -1201,9 +1260,9 @@ test('Backoffice user, collector, overview, provenance & buyer endpoints expose 
     assert.ok(overviewBody.data.collectorOwnedArtworksCount >= 3)
 
     for (const seedEmail of [
-      'collector1@toveheritage.com',
-      'collector2@toveheritage.com',
-      'collector3@toveheritage.com',
+      'collector1@toveheritage.org',
+      'collector2@toveheritage.org',
+      'collector3@toveheritage.org',
     ]) {
       const found = collectorsBody.data.find((c) => c.email === seedEmail)
       assert.ok(found, `Expected seeded collector ${seedEmail} in /api/backoffice/collectors`)

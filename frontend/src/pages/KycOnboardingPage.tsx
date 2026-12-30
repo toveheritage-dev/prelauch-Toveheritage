@@ -107,8 +107,8 @@ export default function KycOnboardingPage() {
   const status: KycStatus = user?.kycStatus || 'NOT_SUBMITTED'
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      <header className="border-b border-[#222222] bg-black sticky top-0 z-40">
+    <div className="min-h-screen bg-[#0B0B0B] text-white">
+      <header className="border-b border-[#242424] bg-[#0B0B0B] sticky top-0 z-40">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-6 md:px-12 py-3.5 md:py-0 md:h-20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center justify-between sm:justify-start gap-4">
             <Link
@@ -204,7 +204,7 @@ export default function KycOnboardingPage() {
             </div>
           )}
 
-          <div className="border border-[#222222] bg-[#060606] p-6 space-y-5">
+          <div className="border border-[#242424] bg-[#121212] p-6 space-y-5">
             <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
               VERIFICATION FLOW (5 STATES)
             </p>
@@ -251,13 +251,13 @@ export default function KycOnboardingPage() {
             ))}
           </div>
 
-          <div className="border border-[#222222] bg-[#060606] p-5 space-y-3 text-xs">
+          <div className="border border-[#242424] bg-[#121212] p-5 space-y-3 text-xs">
             <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
               QUICK NAVIGATION
             </p>
             {status === 'VERIFIED' && (
               <Link
-                to={user?.role === 'BACKOFFICE' ? '/backoffice' : '/dashboard'}
+                to={user?.role === 'BACKOFFICE' ? '/backoffice' : '/myvault/galleries'}
                 className="block text-white hover:underline underline-offset-4"
               >
                 → Open My Vault
@@ -279,7 +279,7 @@ export default function KycOnboardingPage() {
           </div>
         </aside>
 
-        <section className="lg:col-span-8 border border-[#222222] bg-[#050505] p-6 sm:p-10">
+        <section className="lg:col-span-8 border border-[#242424] bg-[#121212] p-6 sm:p-10">
           {errorMsg && (
             <div className="mb-6 border border-red-800/70 bg-red-950/40 p-4 text-xs text-red-300">
               {errorMsg}
@@ -287,7 +287,7 @@ export default function KycOnboardingPage() {
           )}
 
           {submittedNotice && (
-            <div className="mb-8 border border-[#222222] bg-black p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="mb-8 border border-[#242424] bg-[#0B0B0B] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-5 h-5 text-white shrink-0 mt-0.5 stroke-[1.5]" />
                 <div>
@@ -327,7 +327,7 @@ export default function KycOnboardingPage() {
                     required
                     value={form.fullName}
                     onChange={(e) => setForm((f) => ({ ...f, fullName: e.target.value }))}
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
                   />
                 </div>
 
@@ -340,7 +340,7 @@ export default function KycOnboardingPage() {
                     required
                     value={form.country}
                     onChange={(e) => setForm((f) => ({ ...f, country: e.target.value }))}
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
                   />
                 </div>
 
@@ -354,7 +354,7 @@ export default function KycOnboardingPage() {
                     placeholder="+62 812..."
                     value={form.phoneNumber}
                     onChange={(e) => setForm((f) => ({ ...f, phoneNumber: e.target.value }))}
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
                   />
                 </div>
 
@@ -367,7 +367,7 @@ export default function KycOnboardingPage() {
                     placeholder="https://wa.me/62812..."
                     value={form.whatsappLink}
                     onChange={(e) => setForm((f) => ({ ...f, whatsappLink: e.target.value }))}
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs sm:text-sm text-white focus:outline-none focus:border-white"
                   />
                 </div>
 
@@ -380,7 +380,7 @@ export default function KycOnboardingPage() {
                     placeholder="/assets/curator-roteer-hum.jpg"
                     value={form.profilePhoto}
                     onChange={(e) => setForm((f) => ({ ...f, profilePhoto: e.target.value }))}
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs text-white focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs text-white focus:outline-none focus:border-white"
                   />
                 </div>
 
@@ -395,19 +395,19 @@ export default function KycOnboardingPage() {
                       setForm((f) => ({ ...f, stellarPublicKey: e.target.value }))
                     }
                     placeholder="Optional — or click Connect Wallet"
-                    className="w-full bg-black border border-[#222222] px-4 py-3 text-xs font-mono text-[#CCCCCC] focus:outline-none focus:border-white"
+                    className="w-full bg-[#0B0B0B] border border-[#242424] px-4 py-3 text-xs font-mono text-[#CCCCCC] focus:outline-none focus:border-white"
                   />
                 </div>
               </div>
             </div>
 
             <div>
-              <h2 className="text-xs uppercase tracking-[0.18em] text-[#888888] pb-3 border-b border-[#222222]">
+              <h2 className="text-xs uppercase tracking-[0.18em] text-[#888888] pb-3 border-b border-[#242424]">
                 02 · KYC DOCUMENT UPLOAD
               </h2>
 
               <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
-                <label className="border border-dashed border-[#333333] hover:border-white bg-black p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors">
+                <label className="border border-dashed border-[#323232] hover:border-white bg-[#0B0B0B] p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors">
                   <Upload className="w-5 h-5 text-[#A3A3A3] stroke-[1.5]" />
                   <span className="text-xs font-medium text-white mt-3">
                     Government ID Scan
@@ -416,7 +416,7 @@ export default function KycOnboardingPage() {
                     PDF, JPG, or PNG
                   </span>
                   {form.kycDocumentUrl && (
-                    <span className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#222222] bg-[#0B0B0B] text-[11px] text-[#CCCCCC] max-w-full truncate">
+                    <span className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#242424] bg-[#121212] text-[11px] text-[#CCCCCC] max-w-full truncate">
                       <FileCheck className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">{form.kycDocumentUrl}</span>
                     </span>
@@ -429,7 +429,7 @@ export default function KycOnboardingPage() {
                   />
                 </label>
 
-                <label className="border border-dashed border-[#333333] hover:border-white bg-black p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors">
+                <label className="border border-dashed border-[#323232] hover:border-white bg-[#0B0B0B] p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors">
                   <Upload className="w-5 h-5 text-[#A3A3A3] stroke-[1.5]" />
                   <span className="text-xs font-medium text-white mt-3">
                     Selfie &amp; Liveness Verification

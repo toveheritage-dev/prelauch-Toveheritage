@@ -2,23 +2,17 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  type ChangeEvent,
-  type FormEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Award,
-  Camera,
   Check,
   CheckCircle2,
-  ChevronLeft,
   Copy,
   ExternalLink,
   Handshake,
-  KeyRound,
   LayoutGrid,
   List,
   Lock,
@@ -30,13 +24,12 @@ import {
   Send,
   ShieldCheck,
   Trash2,
-  Upload,
-  UserCog,
+  User,
   Wallet,
   X,
 } from 'lucide-react'
-import avatarLorenzo from '../assets/avatar-lorenzo.jpg'
 import { useAuth } from '../context/useAuth'
+import ThemeToggleSwitch from '../components/ThemeToggleSwitch'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import StellarNetworkAlert from '../features/wallet/StellarNetworkAlert'
@@ -53,7 +46,6 @@ import {
   removeOptimisticQuotation,
 } from '../services/galleryCache'
 import {
-  collectorApi,
   portfolioApi,
   quotationsApi,
   usersApi,
@@ -63,7 +55,6 @@ import type {
   ApiPortfolioResponse,
   ApiQuotation,
   ApiTransaction,
-  ApiUser,
   QuotationStatus,
 } from '../types/api'
 import {
@@ -80,9 +71,51 @@ import QuotationBreakdownTable from '../components/QuotationBreakdownTable'
 import MobileDynamicIsland, {
   type DynamicIslandNavItem,
 } from '../components/MobileDynamicIsland'
+import ProfileSecurityView from '../components/ProfileSecurityView'
+import EntitlementView from '../components/EntitlementView'
 import { extractBreakdownFromQuotation } from '../utils/quotationBreakdown'
 
 export type DashboardTab = 'galleries' | 'wallet' | 'entitlement' | 'quotation' | 'profile'
+
+const TAB_ROUTE_MAP: Record<DashboardTab, string> = {
+  profile: '/myvault/account',
+  galleries: '/myvault/galleries',
+  wallet: '/myvault/wallet',
+  entitlement: '/myvault/entitlement',
+  quotation: '/myvault/quotation',
+}
+
+function resolveTabFromPathname(pathname: string, fallback: DashboardTab): DashboardTab {
+  const clean = pathname.toLowerCase()
+  if (clean.endsWith('/account') || clean.endsWith('/profile')) return 'profile'
+  if (clean.endsWith('/galleries')) return 'galleries'
+  if (clean.endsWith('/wallet')) return 'wallet'
+  if (clean.endsWith('/entitlement')) return 'entitlement'
+  if (clean.endsWith('/quotation')) return 'quotation'
+  return fallback
+}
+
+function getSidebarInitials(
+  username?: string | null,
+  email?: string | null,
+  fullName?: string | null
+): string {
+  const candidate = (username || email?.split('@')[0] || fullName || 'TH')
+    .trim()
+    .replace(/^@+/, '')
+  const segments = candidate
+    .split(/[._\s-]+/)
+    .map((p) => p.replace(/[^a-zA-Z0-9]/g, ''))
+    .filter(Boolean)
+
+  if (segments.length >= 2) {
+    return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
+  }
+  const flat = candidate.replace(/[^a-zA-Z0-9]/g, '')
+  if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
+  if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
+  return 'TH'
+}
 
 interface DashboardPageProps {
   defaultTab?: DashboardTab
@@ -93,70 +126,12 @@ const SIDEBAR_ITEMS: {
   label: string
   icon: typeof LayoutGrid
 }[] = [
+  { id: 'profile', label: 'My Account', icon: User },
   { id: 'galleries', label: 'Galleries', icon: LayoutGrid },
   { id: 'wallet', label: 'Wallet', icon: Wallet },
   { id: 'entitlement', label: 'Entitlement', icon: ShieldCheck },
   { id: 'quotation', label: 'Quotation', icon: Handshake },
 ]
-
-function createProfileFormState(u: ApiUser | null) {
-  return {
-    profilePhoto: u?.profilePhoto || '',
-    fullName: u?.fullName || '',
-    country: u?.country || '',
-    phoneNumber: u?.phoneNumber || '',
-    whatsappLink: u?.whatsappLink || u?.contactLink || '',
-    kycDocumentUrl: u?.kycDocumentUrl || '',
-    kycSelfieUrl: u?.kycSelfieUrl || '',
-  }
-}
-
-async function readUploadAsDataUrl(file: File, maxDimension = 720): Promise<string> {
-  if (file.size > 1_400_000 && !file.type.startsWith('image/')) {
-    throw new Error('File must be smaller than 1.4 MB.')
-  }
-
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result)
-      } else {
-        reject(new Error('Failed to read selected file'))
-      }
-    }
-    reader.onerror = () => reject(new Error('Failed to read selected file'))
-    reader.readAsDataURL(file)
-  })
-
-  if (!file.type.startsWith('image/')) {
-    return rawDataUrl
-  }
-
-  return await new Promise<string>((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      const largestSide = Math.max(img.width, img.height)
-      if (largestSide <= maxDimension && rawDataUrl.length <= 450_000) {
-        resolve(rawDataUrl)
-        return
-      }
-      const scale = largestSide > maxDimension ? maxDimension / largestSide : 1
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.round(img.width * scale))
-      canvas.height = Math.max(1, Math.round(img.height * scale))
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        resolve(rawDataUrl)
-        return
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-      resolve(canvas.toDataURL('image/jpeg', 0.82))
-    }
-    img.onerror = () => resolve(rawDataUrl)
-    img.src = rawDataUrl
-  })
-}
 
 function getQuotationBadgeClass(status: QuotationStatus): string {
   switch (status) {
@@ -204,7 +179,21 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
   const activeWalletKey = freighterAddress || user?.stellarPublicKey || null
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const activeTab = resolveTabFromPathname(location.pathname, defaultTab)
+
+  const navigateToTab = useCallback(
+    (tab: DashboardTab, extraQuery?: string) => {
+      const targetPath = TAB_ROUTE_MAP[tab]
+      navigate(extraQuery ? `${targetPath}?${extraQuery}` : targetPath)
+    },
+    [navigate]
+  )
+
+  const [entitlementRefreshNonce, setEntitlementRefreshNonce] = useState(0)
+  const [referenceNowMs] = useState(() => Date.now())
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
@@ -237,13 +226,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           accumulatedRoyalty: 0,
           pendingDistribution: 0,
           availableBalance: 0,
-          currency: 'XLM',
+          currency: 'USDC',
         },
         royaltyRecords: [],
         royaltyReceipts: [],
         walletSummary: {
           connectedAddress: null,
-          currency: 'XLM',
+          currency: 'USDC',
           totalBalance: 0,
           availableBalance: 0,
           pendingBalance: 0,
@@ -266,7 +255,12 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   // Wallet filter state
   const [walletFilter, setWalletFilter] = useState<
     'ALL' | 'INCOMING' | 'OUTGOING' | 'ROYALTY_RECEIPTS'
-  >('ALL')
+  >(() => {
+    const raw = searchParams.get('filter')?.toUpperCase()
+    if (raw === 'ROYALTY' || raw === 'ROYALTY_RECEIPTS') return 'ROYALTY_RECEIPTS'
+    if (raw === 'INCOMING' || raw === 'OUTGOING' || raw === 'ALL') return raw
+    return 'ALL'
+  })
 
   // Quotation split sub-tabs (PRD §6)
   const [quoteSubTab, setQuoteSubTab] = useState<'incoming' | 'outgoing'>('incoming')
@@ -287,25 +281,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   const [trustlineBusyId, setTrustlineBusyId] = useState<string | null>(null)
   const [askBusyId, setAskBusyId] = useState<string | null>(null)
 
-  // Collector Self-Service Profile & Security settings state
-  const photoInputRef = useRef<HTMLInputElement | null>(null)
-  const kycDocInputRef = useRef<HTMLInputElement | null>(null)
-  const kycSelfieInputRef = useRef<HTMLInputElement | null>(null)
-  const walletKeyRef = useRef<string | null>(user?.stellarPublicKey ?? null)
-
-  const [profileForm, setProfileForm] = useState(() => createProfileFormState(user))
-  const [savingProfile, setSavingProfile] = useState(false)
   const [updatingWalletBinding, setUpdatingWalletBinding] = useState(false)
-  const [passwordForm, setPasswordForm] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-  })
-  const [changingPassword, setChangingPassword] = useState(false)
-
-  useEffect(() => {
-    walletKeyRef.current = user?.stellarPublicKey ?? null
-  }, [user?.stellarPublicKey])
 
   const userId = user?.id
 
@@ -343,154 +319,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     },
     [userId, applyDashboardSnapshot]
   )
-
-  useEffect(() => {
-    if (activeTab !== 'profile' || !userId) return
-    let active = true
-    void collectorApi
-      .getProfile()
-      .then((fresh) => {
-        if (!active) return
-        setProfileForm(createProfileFormState(fresh))
-        setUser({
-          ...fresh,
-          stellarPublicKey: walletKeyRef.current,
-        })
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [activeTab, userId, setUser])
-
-  const handleProfilePhotoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setApiError('Please select a PNG, JPG, or WebP image for your avatar.')
-      return
-    }
-    try {
-      const encoded = await readUploadAsDataUrl(file, 480)
-      setProfileForm((f) => ({ ...f, profilePhoto: encoded }))
-      setActionNotice('Avatar preview ready. Click Save Profile Changes to apply.')
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Unable to load image file')
-    }
-  }
-
-  const handleKycFileUpload = async (
-    e: ChangeEvent<HTMLInputElement>,
-    field: 'kycDocumentUrl' | 'kycSelfieUrl'
-  ) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    try {
-      const encoded = await readUploadAsDataUrl(file, 1080)
-      setProfileForm((f) => ({ ...f, [field]: encoded }))
-      setActionNotice(
-        field === 'kycDocumentUrl'
-          ? 'KYC identity document attached. Click Save Profile Changes to submit.'
-          : 'KYC selfie image attached. Click Save Profile Changes to submit.'
-      )
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Unable to read KYC file')
-    }
-  }
-
-  const handleSaveCollectorProfile = async (e: FormEvent) => {
-    e.preventDefault()
-    setSavingProfile(true)
-    setApiError(null)
-    setActionNotice(null)
-    try {
-      const canUploadKyc =
-        user?.kycStatus === 'NOT_SUBMITTED' ||
-        user?.kycStatus === 'REJECTED' ||
-        user?.kycStatus === 'REQUIRES_REVISION'
-
-      const payload: Parameters<typeof collectorApi.updateProfile>[0] = {
-        ...(profileForm.profilePhoto.trim() &&
-        profileForm.profilePhoto.trim() !== (user?.profilePhoto || '')
-          ? { profilePhoto: profileForm.profilePhoto.trim() }
-          : {}),
-        ...(user?.kycStatus !== 'VERIFIED' && profileForm.fullName.trim()
-          ? { fullName: profileForm.fullName.trim() }
-          : {}),
-        ...(profileForm.country.trim() ? { country: profileForm.country.trim() } : {}),
-        ...(profileForm.phoneNumber.trim()
-          ? { phoneNumber: profileForm.phoneNumber.trim() }
-          : {}),
-        ...(profileForm.whatsappLink.trim()
-          ? { whatsappLink: profileForm.whatsappLink.trim() }
-          : {}),
-        ...(canUploadKyc &&
-        profileForm.kycDocumentUrl.trim() &&
-        profileForm.kycDocumentUrl.trim() !== (user?.kycDocumentUrl || '')
-          ? { kycDocumentUrl: profileForm.kycDocumentUrl.trim() }
-          : {}),
-        ...(canUploadKyc &&
-        profileForm.kycSelfieUrl.trim() &&
-        profileForm.kycSelfieUrl.trim() !== (user?.kycSelfieUrl || '')
-          ? { kycSelfieUrl: profileForm.kycSelfieUrl.trim() }
-          : {}),
-      }
-
-      const updated = await collectorApi.updateProfile(payload)
-      setUser({
-        ...updated,
-        stellarPublicKey: user?.stellarPublicKey ?? null,
-      })
-      setProfileForm(createProfileFormState(updated))
-      setActionNotice(
-        'Collector profile updated. Sidebar identity and private channels synced immediately.'
-      )
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Failed to save Collector profile')
-    } finally {
-      setSavingProfile(false)
-    }
-  }
-
-  const handleChangeOwnPassword = async (e: FormEvent) => {
-    e.preventDefault()
-    setApiError(null)
-    setActionNotice(null)
-
-    if (!passwordForm.currentPassword) {
-      setApiError('Please enter your current password.')
-      return
-    }
-    if (passwordForm.newPassword.length < 8) {
-      setApiError('New password must be at least 8 characters long.')
-      return
-    }
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setApiError('New password and confirmation do not match.')
-      return
-    }
-
-    setChangingPassword(true)
-    try {
-      await collectorApi.changePassword({
-        currentPassword: passwordForm.currentPassword,
-        newPassword: passwordForm.newPassword,
-        confirmPassword: passwordForm.confirmPassword,
-      })
-      setPasswordForm({
-        currentPassword: '',
-        newPassword: '',
-        confirmPassword: '',
-      })
-      setActionNotice('Account password updated securely.')
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Failed to change password')
-    } finally {
-      setChangingPassword(false)
-    }
-  }
 
   const handleConnectAndSaveFreighterWallet = async () => {
     setUpdatingWalletBinding(true)
@@ -630,6 +458,63 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     return ['All Artist', ...Array.from(names)]
   }, [portfolioData.ownedArtworks])
 
+  const galleriesMetrics = useMemo(() => {
+    const items = portfolioData.ownedArtworks
+    const totalArtworks = items.length
+    const totalArtists = new Set(
+      items.map((w) => w.artist?.id || w.artistId || w.artist?.name).filter(Boolean)
+    ).size
+
+    if (totalArtworks === 0) {
+      return {
+        totalArtists: 0,
+        totalArtworks: 0,
+        avgHoldingPeriod: '—',
+        lastAcquisition: '—',
+      }
+    }
+
+    const timestamps: number[] = []
+    for (const work of items) {
+      const rawDate =
+        work.acquisitionDate || work.certificate?.ownershipTransferDate || work.createdAt
+      const parsed = new Date(rawDate).getTime()
+      if (Number.isFinite(parsed)) {
+        timestamps.push(parsed)
+      }
+    }
+
+    if (timestamps.length === 0) {
+      return {
+        totalArtists,
+        totalArtworks,
+        avgHoldingPeriod: '—',
+        lastAcquisition: '—',
+      }
+    }
+
+    const totalDays = timestamps.reduce(
+      (sum, ms) => sum + Math.max(0, (referenceNowMs - ms) / (1000 * 60 * 60 * 24)),
+      0
+    )
+    const avgDays = totalDays / timestamps.length
+    const avgYears = avgDays / 365.25
+    const avgHoldingPeriod =
+      avgYears >= 0.1
+        ? `${avgYears.toFixed(1)} yrs`
+        : `${Math.max(1, Math.round(avgDays))} d`
+
+    const latestMs = Math.max(...timestamps)
+    const lastAcquisition = formatShortDate(new Date(latestMs).toISOString())
+
+    return {
+      totalArtists,
+      totalArtworks,
+      avgHoldingPeriod,
+      lastAcquisition,
+    }
+  }, [portfolioData.ownedArtworks, referenceNowMs])
+
   const filteredArtworks = useMemo(() => {
     let items = [...portfolioData.ownedArtworks]
     if (artistFilter !== 'All Artist') {
@@ -649,6 +534,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     if (walletFilter === 'ALL') return list
     return list.filter((tx) => tx.direction === walletFilter)
   }, [portfolioData.walletSummary, walletFilter])
+
+  const walletDisplayCurrency =
+    (portfolioData.walletSummary?.transactions?.length ?? 0) > 0
+      ? portfolioData.walletSummary.currency || 'USDC'
+      : 'USDC'
 
   const pendingActionCount = useMemo(
     () =>
@@ -834,58 +724,65 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     }
   }
 
-  const memberTag = user?.memberCode || (user?.id || 'TH0001').slice(0, 6).toUpperCase()
+  const collectorInitials = getSidebarInitials(user?.username, user?.email, user?.fullName)
   const activeTabLabel =
-    activeTab === 'profile'
-      ? 'Profile & Security'
-      : SIDEBAR_ITEMS.find((i) => i.id === activeTab)?.label || 'Galleries'
+    SIDEBAR_ITEMS.find((i) => i.id === activeTab)?.label || 'Galleries'
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#0B0B0B] text-white flex flex-col lg:flex-row">
       {/* Left Sidebar (Desktop lg+) */}
-      <aside className="hidden lg:flex lg:w-72 border-r border-[#1F1F1F] bg-[#040404] px-6 py-8 flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto app-scroll-container">
+      <aside className="hidden lg:flex lg:w-72 border-r border-[#242424] bg-[#121212] px-6 py-8 flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto app-scroll-container">
         <div>
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 text-xs tracking-[0.14em] uppercase text-[#CCCCCC] hover:text-white transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4 stroke-[1.5]" />
-            <span>HOME</span>
-          </Link>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('profile')}
-            className={`mt-8 w-full rounded-xl border p-4 flex flex-col items-center text-center transition-colors cursor-pointer ${
-              activeTab === 'profile'
-                ? 'border-white/40 bg-[#111111]'
-                : 'border-[#222222] bg-[#0A0A0A] hover:border-white/25'
-            }`}
-          >
-            <img
-              src={resolveMediaUrl(user?.profilePhoto || avatarLorenzo)}
-              alt={user?.fullName || 'Collector'}
-              loading="eager"
-              decoding="async"
-              className="w-20 h-20 rounded-full object-cover border border-[#222222]"
-            />
-            <h2 className="text-sm font-medium text-white mt-3.5">
-              {user?.fullName || 'Collector'}
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif text-[28px] leading-none font-normal tracking-tight text-white">
+              My Vault
             </h2>
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-              <span className="text-[9px] px-2 py-0.5 rounded bg-[#181818] border border-[#2A2A2A] text-[#CCCCCC] font-mono tracking-wider">
-                {memberTag}
-              </span>
-              <span className="text-[9px] px-2.5 py-0.5 rounded bg-[#7C4015]/80 text-[#F3B079] tracking-wider font-medium uppercase">
-                {user?.tierBadge || 'PATRON'}
-              </span>
-            </div>
-            <span className="mt-3 text-[10px] uppercase tracking-[0.16em] text-[#888888]">
-              Edit Profile →
-            </span>
-          </button>
+            <ThemeToggleSwitch />
+          </div>
 
-          <nav className="mt-8 space-y-2" aria-label="My Vault Navigation">
+          <div className="mt-8 flex flex-col items-center text-center">
+            <div
+              aria-hidden="true"
+              style={{
+                background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+              }}
+              className="th-photo-scrim th-photo-keep w-20 h-20 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-lg tracking-[0.06em] text-[#f2f2f2] select-none"
+            >
+              {collectorInitials}
+            </div>
+
+            <p className="text-sm font-medium text-white mt-3.5 max-w-full truncate">
+              {user?.fullName || user?.username || 'Collector'}
+            </p>
+
+            <div className="mt-4 w-full rounded-xl border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+              <div className="min-w-0">
+                <span className="block text-[9px] uppercase tracking-[0.16em] text-[#666666]">
+                  WALLET ADDRESS
+                </span>
+                <span className="block font-mono text-[11px] text-[#CCCCCC] truncate mt-0.5">
+                  {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={!activeWalletKey}
+                onClick={() =>
+                  activeWalletKey && handleCopyText('sidebar-wallet', activeWalletKey)
+                }
+                aria-label="Copy Stellar wallet address"
+                className="p-1.5 rounded-lg text-[#888888] hover:text-white transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+              >
+                {copiedKey === 'sidebar-wallet' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <nav className="mt-8 space-y-1.5" aria-label="My Vault Navigation">
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon
               const isActive = activeTab === item.id
@@ -894,11 +791,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-xl transition-all cursor-pointer ${
+                  onClick={() => navigateToTab(item.id)}
+                  className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-r-lg transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-gradient-to-r from-[#2E2E2E]/90 via-[#151515]/85 to-transparent border border-white/25 text-white font-medium'
-                      : 'text-[#8C8C8C] hover:text-white border border-transparent font-light'
+                      ? 'bg-gradient-to-r from-white/15 via-white/5 to-transparent border-l-2 border-white text-white font-medium'
+                      : 'border-l-2 border-transparent text-[#8C8C8C] hover:text-white hover:bg-white/[0.03] font-light'
                   }`}
                 >
                   <span className="inline-flex items-center gap-3">
@@ -916,10 +813,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           </nav>
         </div>
 
-        <div className="pt-8 border-t border-[#181818] space-y-2 text-[11px] text-[#737373]">
-          <Link to="/artists" className="block hover:text-white transition-colors">
-            Public Gallery →
-          </Link>
+        <div className="pt-8 border-t border-[#181818] text-[11px] text-[#737373]">
           <button
             type="button"
             onClick={logout}
@@ -932,14 +826,17 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="border-b border-[#1F1F1F] bg-black px-4 sm:px-8 lg:px-12 h-16 sm:h-20 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header
+          style={{ backgroundColor: 'var(--bg-glass)' }}
+          className="border-b border-[#242424] backdrop-blur-md px-4 sm:px-8 lg:px-12 h-16 sm:h-20 flex items-center justify-between gap-3 sticky top-0 z-30"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open My Vault navigation drawer"
               aria-expanded={mobileDrawerOpen}
-              className="hidden md:flex lg:hidden w-9 h-9 rounded-lg border border-[#222222] bg-[#0A0A0A] items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
+              className="hidden md:flex lg:hidden w-9 h-9 rounded-lg border border-[#242424] bg-[#121212] items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -952,39 +849,63 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => void loadDashboardData(true)}
-              className="p-2 border border-[#222222] text-[#A3A3A3] hover:text-white hover:border-white transition-colors cursor-pointer"
-              aria-label="Refresh My Vault data"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingData ? 'animate-spin' : ''}`} />
-            </button>
-            <div className="hidden sm:block">
-              <WalletConnectButton
-                connected={walletConnected}
-                address={activeWalletKey}
-                balanceXlm={xlmBalance}
-                isWrongNetwork={isWrongNetwork}
-                connecting={walletConnecting}
-                onConnect={() => void connectWallet().catch(() => {})}
-                onDisconnect={disconnectWallet}
-              />
+            {activeTab === 'profile' ? (
+              <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a]">
+                Profile &amp; Security
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntitlementRefreshNonce((n) => n + 1)
+                    void loadDashboardData(true)
+                  }}
+                  className="p-2 rounded-lg border border-[#242424] text-[#A3A3A3] hover:text-white hover:border-white transition-colors cursor-pointer"
+                  aria-label="Refresh My Vault data"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingData ? 'animate-spin' : ''}`} />
+                </button>
+                {activeTab === 'wallet' && (
+                  <div className="hidden sm:block">
+                    <WalletConnectButton
+                      connected={walletConnected}
+                      address={activeWalletKey}
+                      balanceXlm={xlmBalance}
+                      isWrongNetwork={isWrongNetwork}
+                      connecting={walletConnecting}
+                      onConnect={() => void connectWallet().catch(() => {})}
+                      onDisconnect={disconnectWallet}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+            <div className="lg:hidden flex items-center">
+              <ThemeToggleSwitch />
             </div>
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-8 lg:px-12 py-6 sm:py-8 pb-28 md:pb-16 space-y-6">
-          <StellarNetworkAlert />
+        <main
+          className={`flex-1 bg-[#0B0B0B] ${
+            activeTab === 'profile' || activeTab === 'entitlement'
+              ? 'py-4 sm:py-6 pb-20 md:pb-12'
+              : 'px-4 sm:px-8 lg:px-12 py-6 sm:py-8 pb-28 md:pb-16 space-y-6'
+          }`}
+        >
+          {activeTab !== 'profile' && activeTab !== 'entitlement' && (
+            <StellarNetworkAlert />
+          )}
 
-          {apiError && (
-            <div className="border border-red-800/70 bg-red-950/40 px-4 py-3 text-xs text-red-300">
+          {activeTab !== 'profile' && activeTab !== 'entitlement' && apiError && (
+            <div className="border border-red-800/70 bg-red-950/40 rounded-xl px-4 py-3 text-xs text-red-300">
               {apiError}
             </div>
           )}
 
-          {actionNotice && (
-            <div className="border border-emerald-800/60 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
+          {activeTab !== 'profile' && activeTab !== 'entitlement' && actionNotice && (
+            <div className="border border-emerald-800/60 bg-emerald-950/30 rounded-xl px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
               <span>{actionNotice}</span>
             </div>
@@ -992,14 +913,65 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
           {/* TAB 1: GALLERIES (Owned Artworks + ASK Toggle + Digital Certificate) */}
           {activeTab === 'galleries' && (
-            <div className="space-y-8">
+            <div className="space-y-6">
+              {/* 4-Metric Galleries Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#242424] border border-[#242424] rounded-xl overflow-hidden">
+                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                    TOTAL ARTISTS
+                  </p>
+                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                    {galleriesMetrics.totalArtists}
+                  </p>
+                  <p className="text-[11px] text-[#666666] mt-1">
+                    Artists in collection
+                  </p>
+                </div>
+
+                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                    TOTAL ARTWORKS
+                  </p>
+                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                    {galleriesMetrics.totalArtworks}
+                  </p>
+                  <p className="text-[11px] text-[#666666] mt-1">
+                    Works in vault
+                  </p>
+                </div>
+
+                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                    AVG. HOLDING PERIOD
+                  </p>
+                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                    {galleriesMetrics.avgHoldingPeriod}
+                  </p>
+                  <p className="text-[11px] text-[#666666] mt-1">
+                    Collection tenure
+                  </p>
+                </div>
+
+                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                    LAST ACQUISITION
+                  </p>
+                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                    {galleriesMetrics.lastAcquisition}
+                  </p>
+                  <p className="text-[11px] text-[#666666] mt-1">
+                    Acquisition date
+                  </p>
+                </div>
+              </div>
+
               {/* Filter Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-4 border border-[#222222] bg-[#060606] p-4 rounded-xl">
+              <div className="flex flex-wrap items-center justify-between gap-4 border border-[#242424] bg-[#121212] p-4 rounded-xl">
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <select
                     value={artistFilter}
                     onChange={(e) => setArtistFilter(e.target.value)}
-                    className="bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
+                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
                   >
                     {artistOptions.map((opt) => (
                       <option key={opt} value={opt}>
@@ -1011,7 +983,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
+                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
                   >
                     <option value="All Status">All ASK Status</option>
                     <option value="ACTIVE">ASK Active</option>
@@ -1021,7 +993,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <select
                     value={sortOrder}
                     onChange={(e) => setSortOrder(e.target.value)}
-                    className="bg-black border border-[#222222] px-3 py-2 text-white focus:outline-none focus:border-white"
+                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
                   >
                     <option>Sort: Newest</option>
                     <option>Sort: Title A-Z</option>
@@ -1032,7 +1004,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
-                    className={`p-2 border cursor-pointer ${
+                    className={`p-2 rounded-lg border cursor-pointer ${
                       viewMode === 'grid'
                         ? 'border-white bg-white text-black'
                         : 'border-[#222222] text-[#888888]'
@@ -1044,7 +1016,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => setViewMode('list')}
-                    className={`p-2 border cursor-pointer ${
+                    className={`p-2 rounded-lg border cursor-pointer ${
                       viewMode === 'list'
                         ? 'border-white bg-white text-black'
                         : 'border-[#222222] text-[#888888]'
@@ -1058,13 +1030,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
               {/* Owned Collection Grid / List */}
               {filteredArtworks.length === 0 ? (
-                <div className="border border-[#222222] bg-[#060606] rounded-xl p-12 text-center space-y-3">
+                <div className="border border-[#1F1F1F] bg-[#080808] rounded-xl p-12 text-center space-y-3">
                   <p className="text-sm font-light text-[#888888]">
                     No artworks currently held in your My Vault collection.
                   </p>
                   <Link
                     to="/artists"
-                    className="inline-block border border-white px-5 py-2 text-xs uppercase tracking-wider text-white hover:bg-white hover:text-black transition-colors"
+                    className="inline-block rounded-lg border border-white px-5 py-2 text-xs uppercase tracking-wider text-white hover:bg-white hover:text-black transition-colors"
                   >
                     Browse Public Exhibitions
                   </Link>
@@ -1079,27 +1051,27 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 >
                   {filteredArtworks.map((work) => {
                     const isProvenanceExpanded = expandedProvenanceId === work.id
-                    const certStatus =
-                      work.certificateStatus || work.certificate?.status || 'VERIFIED'
                     const ownershipBadgeText =
                       work.ownershipBadge ||
                       (work.isLockedForTransaction
                         ? 'OWNED · IN SETTLEMENT'
                         : 'OWNED · CERTIFICATE VERIFIED')
+                    const certStatus =
+                      work.certificateStatus || work.certificate?.status || 'VERIFIED'
                     const isCertPending =
                       certStatus === 'PENDING_ISSUANCE' || certStatus === 'PROCESSING'
                     return (
                       <div
                         key={work.id}
-                        className="border border-[#222222] bg-[#070707] rounded-xl overflow-hidden flex flex-col justify-between"
+                        className="border border-[#242424] bg-[#121212] rounded-none overflow-hidden flex flex-col justify-between"
                       >
                         <div>
                           <Link
                             to={`/artworks/${work.id}`}
                             onMouseEnter={() => prefetchArtwork(work.id)}
-                            className="block bg-white p-4 sm:p-5 group"
+                            className="th-art-mat block bg-white p-4 sm:p-5 rounded-none group"
                           >
-                            <div className="overflow-hidden bg-[#111111]">
+                            <div className="overflow-hidden bg-[#121212]">
                               <img
                                 src={resolveMediaUrl(work.imageUrl)}
                                 alt={work.title}
@@ -1111,30 +1083,35 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                           </Link>
 
                           <div className="p-5 space-y-4">
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <h3 className="text-sm font-medium text-white">
+                            <div className="space-y-2">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <h3 className="text-sm font-medium text-white truncate">
                                   {work.title}
                                 </h3>
-                                <p className="text-xs text-[#888888]">
-                                  {work.artist?.name} · {work.year}
-                                </p>
-                              </div>
-                              <div className="flex flex-col items-start sm:items-end gap-1 shrink-0 max-w-full">
-                                <span
-                                  className={`px-2 py-0.5 border text-[9px] uppercase tracking-[0.12em] whitespace-nowrap ${
-                                    work.isLockedForTransaction
-                                      ? 'border-amber-700/70 bg-amber-950/50 text-amber-300'
-                                      : 'border-emerald-800/70 bg-emerald-950/40 text-emerald-300'
-                                  }`}
-                                >
-                                  {ownershipBadgeText}
+                                <span className="text-xs font-mono text-[#737373] shrink-0 tabular-nums">
+                                  {work.year}
                                 </span>
-                                {isCertPending && (
-                                  <span className="px-2 py-0.5 border border-[#444444] bg-[#141414] text-[#CCCCCC] text-[9px] uppercase tracking-[0.12em]">
-                                    CERTIFICATE PENDING
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs text-[#888888] truncate">
+                                  {work.artist?.name}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-lg border text-[9px] uppercase tracking-[0.12em] whitespace-nowrap ${
+                                      work.isLockedForTransaction
+                                        ? 'border-amber-700/70 bg-amber-950/50 text-amber-300'
+                                        : 'border-emerald-800/70 bg-emerald-950/40 text-emerald-300'
+                                    }`}
+                                  >
+                                    {ownershipBadgeText}
                                   </span>
-                                )}
+                                  {isCertPending && (
+                                    <span className="px-2 py-0.5 rounded-lg border border-[#444444] bg-[#141414] text-[#CCCCCC] text-[9px] uppercase tracking-[0.12em]">
+                                      CERTIFICATE PENDING
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
 
@@ -1142,7 +1119,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                               <div>
                                 <span className="text-[#666666] block">Certificate (SEP-41)</span>
                                 <span className="font-mono text-[#CCCCCC]">
-                                  {work.certificate?.certificateId || 'Pending'} · {certStatus}
+                                  {work.certificate?.certificateId || 'Pending'}
                                 </span>
                               </div>
                               <div className="text-right">
@@ -1158,12 +1135,12 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             </div>
 
                             {/* ASK Toggle (Protected against Active Transaction Lock) */}
-                            <div className="flex items-center justify-between border border-[#1E1E1E] bg-black px-3.5 py-2.5 rounded-lg">
-                              <div>
-                                <span className="text-[10px] uppercase tracking-[0.14em] text-[#888888] block">
+                            <div className="flex items-center justify-between gap-3 border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 rounded-lg">
+                              <div className="min-w-0">
+                                <span className="text-[8.5px] uppercase tracking-[0.11em] text-[#737373] leading-tight block">
                                   SECONDARY ASK INQUIRY
                                 </span>
-                                <span className="text-xs text-white">
+                                <span className="text-xs text-white mt-0.5 block">
                                   {work.askStatus}
                                 </span>
                               </div>
@@ -1171,10 +1148,10 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                 type="button"
                                 disabled={work.isLockedForTransaction || askBusyId === work.id}
                                 onClick={() => void handleToggleAsk(work)}
-                                className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.12em] border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                className={`px-3 py-1.5 rounded-lg text-[10px] uppercase tracking-[0.12em] border transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                                   work.askStatus === 'ACTIVE'
                                     ? 'bg-white text-black border-white font-medium'
-                                    : 'bg-black text-[#A3A3A3] border-[#333333] hover:text-white'
+                                    : 'bg-[#0B0B0B] text-[#A3A3A3] border-[#323232] hover:text-white'
                                 }`}
                               >
                                 {work.isLockedForTransaction ? (
@@ -1191,7 +1168,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             </div>
 
                             {isProvenanceExpanded && work.maskedProvenance && (
-                              <div className="border border-[#1E1E1E] bg-black p-3.5 space-y-2 text-[11px]">
+                              <div className="border border-[#242424] bg-[#0B0B0B] rounded-lg p-3.5 space-y-2 text-[11px]">
                                 <p className="text-[9px] uppercase tracking-[0.16em] text-[#737373]">
                                   OWNERSHIP HISTORY TIMELINE
                                 </p>
@@ -1221,7 +1198,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             <button
                               type="button"
                               onClick={() => setCertPreviewWork(work)}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 bg-white text-black py-2 px-3 text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer"
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 bg-white text-black py-2 px-3 rounded-lg text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer"
                             >
                               <Award className="w-3.5 h-3.5" />
                               <span>Certificate &amp; Download</span>
@@ -1238,7 +1215,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                   initialMode: 'create',
                                 })
                               }
-                              className="border border-white/40 py-2 px-3 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
+                              className="border border-white/40 rounded-lg py-2 px-3 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
                             >
                               Create Quotation
                             </button>
@@ -1248,7 +1225,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             onClick={() =>
                               setExpandedProvenanceId(isProvenanceExpanded ? null : work.id)
                             }
-                            className="border border-[#333333] py-2 px-3 text-[11px] text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
+                            className="border border-[#333333] rounded-lg py-2 px-3 text-[11px] text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
                           >
                             {isProvenanceExpanded ? 'Hide Provenance' : 'Provenance'}
                           </button>
@@ -1265,51 +1242,51 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           {activeTab === 'wallet' && (
             <div className="space-y-6 sm:space-y-8">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
+                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
                     TOTAL LEDGER BALANCE
                   </p>
                   <p className="text-2xl sm:text-3xl font-light text-white font-mono tabular-nums mt-2">
                     {formatUsdc(portfolioData.walletSummary.totalBalance)}{' '}
                     <span className="text-sm text-[#888888]">
-                      {portfolioData.walletSummary.currency}
+                      {walletDisplayCurrency}
                     </span>
                   </p>
                 </div>
 
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
+                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
                     AVAILABLE BALANCE (SETTLED)
                   </p>
                   <p className="text-2xl sm:text-3xl font-light text-emerald-300 font-mono tabular-nums mt-2">
                     {formatUsdc(portfolioData.walletSummary.availableBalance)}{' '}
                     <span className="text-sm text-[#888888]">
-                      {portfolioData.walletSummary.currency}
+                      {walletDisplayCurrency}
                     </span>
                   </p>
                 </div>
 
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
+                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
                     PENDING ESCROW / RETRYABLE
                   </p>
                   <p className="text-2xl sm:text-3xl font-light text-amber-300 font-mono tabular-nums mt-2">
                     {formatUsdc(portfolioData.walletSummary.pendingBalance)}{' '}
                     <span className="text-sm text-[#888888]">
-                      {portfolioData.walletSummary.currency}
+                      {walletDisplayCurrency}
                     </span>
                   </p>
                 </div>
               </div>
 
-              <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
                       CONNECTED FREIGHTER TESTNET WALLET
                     </p>
                     <span
-                      className={`text-[9px] font-mono uppercase px-2 py-0.5 border ${
+                      className={`text-[9px] font-mono uppercase px-2 py-0.5 rounded-lg border ${
                         isWrongNetwork
                           ? 'border-red-700/70 text-red-300'
                           : walletConnected
@@ -1375,7 +1352,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 </div>
               </div>
 
-              <div className="border border-[#222222] bg-[#070707] rounded-xl p-6 space-y-5">
+              <div className="border border-[#242424] bg-[#121212] rounded-xl p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <h2 className="text-xs uppercase tracking-[0.18em] text-white">
                     TRANSACTION HISTORY
@@ -1393,7 +1370,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                         key={filterKey}
                         type="button"
                         onClick={() => setWalletFilter(filterKey)}
-                        className={`px-3 py-1.5 text-[11px] border transition-colors cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-[11px] border transition-colors cursor-pointer ${
                           walletFilter === filterKey
                             ? 'bg-white text-black border-white font-medium'
                             : 'border-[#262626] text-[#888888] hover:text-white'
@@ -1459,242 +1436,16 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             </div>
           )}
 
-          {/* TAB 3: ENTITLEMENT (PRD §6 Eligibility + Weight + Accumulated + Compliance Notice) */}
+          {/* TAB 3: ENTITLEMENT (collector-dashboard-v3 minimal monochrome) */}
           {activeTab === 'entitlement' && (
-            <div className="space-y-8">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    ROYALTY ELIGIBILITY
-                  </p>
-                  <p className="text-xl sm:text-2xl font-light text-white mt-2">
-                    {portfolioData.entitlementSummary.royaltyEligibility
-                      ? 'Enrolled — Active Collector'
-                      : 'Not Yet Enrolled'}
-                  </p>
-                  <p className="text-xs text-[#888888] font-mono tabular-nums mt-1">
-                    {portfolioData.entitlementSummary.royaltyWeight}
-                  </p>
-                </div>
-
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    ACCUMULATED ROYALTY (SETTLED)
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-light text-emerald-300 font-mono tabular-nums mt-2">
-                    {formatUsdc(portfolioData.entitlementSummary.accumulatedRoyalty)}{' '}
-                    <span className="text-sm text-[#888888]">
-                      {portfolioData.entitlementSummary.currency}
-                    </span>
-                  </p>
-                  <p className="text-xs text-[#888888] font-mono tabular-nums mt-1">
-                    Available Balance:{' '}
-                    {formatUsdc(portfolioData.entitlementSummary.availableBalance)}{' '}
-                    {portfolioData.entitlementSummary.currency}
-                  </p>
-                </div>
-
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    PENDING DISTRIBUTION
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-light text-amber-300 font-mono tabular-nums mt-2">
-                    {formatUsdc(portfolioData.entitlementSummary.pendingDistribution)}{' '}
-                    <span className="text-sm text-[#888888]">
-                      {portfolioData.entitlementSummary.currency}
-                    </span>
-                  </p>
-                  <p className="text-xs text-[#888888] mt-1">
-                    Awaiting Horizon distribution completion
-                  </p>
-                </div>
-              </div>
-
-              <div className="border border-[#222222] bg-[#070707] rounded-xl p-5 sm:p-6 space-y-5">
-                <h2 className="text-xs uppercase tracking-[0.18em] text-white">
-                  ENROLLED COLLECTOR POSITIONS
-                </h2>
-                {(() => {
-                  const positions =
-                    portfolioData.entitlementSummary.entitledPositions &&
-                    portfolioData.entitlementSummary.entitledPositions.length > 0
-                      ? portfolioData.entitlementSummary.entitledPositions
-                      : portfolioData.royaltyRecords.map((r) => ({
-                          id: r.id,
-                          artworkId: r.artworkId,
-                          artworkTitle: r.artwork.title,
-                          collectorPosition: r.collectorPosition,
-                          collectorPositionLabel:
-                            r.collectorPosition === 1
-                              ? 'First Collector'
-                              : `Collector #${r.collectorPosition}`,
-                          rateMechanism:
-                            r.collectorPosition === 1 ? 'FIXED_RATE' : 'PROGRESSIVE_REDUCTION',
-                          royaltyPercent: Number(r.currentRoyaltyPercent),
-                          reductionPercent: Number(r.reductionPercent),
-                          acquiredAt: r.acquiredAt,
-                          enrollmentStatus: 'Enrolled' as const,
-                        }))
-                  return positions.length === 0 ? (
-                    <p className="text-xs text-[#737373] py-4 text-center">
-                      No Collector royalty positions enrolled yet. Complete your first artwork
-                      acquisition to enroll automatically.
-                    </p>
-                  ) : (
-                    <div className="space-y-4">
-                      {positions.map((pos) => {
-                        const matchedArtwork = portfolioData.ownedArtworks.find(
-                          (art) => art.id === pos.artworkId
-                        )
-                        return (
-                          <div
-                            key={pos.id}
-                            className="border border-[#1F1F1F] bg-[#0A0A0A] rounded-xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center"
-                          >
-                            {/* Left: White Gallery Matting Painting Card */}
-                            <div className="md:col-span-4">
-                              {matchedArtwork ? (
-                                <Link
-                                  to={`/artworks/${matchedArtwork.id}`}
-                                  onMouseEnter={() => prefetchArtwork(matchedArtwork.id)}
-                                  className="block bg-white p-3.5 sm:p-4 shadow-lg group"
-                                >
-                                  <div className="aspect-[4/3] overflow-hidden bg-[#111111]">
-                                    <img
-                                      src={resolveMediaUrl(matchedArtwork.imageUrl)}
-                                      alt={pos.artworkTitle}
-                                      loading="eager"
-                                      decoding="async"
-                                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                                    />
-                                  </div>
-                                </Link>
-                              ) : (
-                                <div className="border border-[#222222] bg-black aspect-[4/3] flex items-center justify-center text-[11px] uppercase tracking-widest text-[#737373]">
-                                  {pos.artworkTitle}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Right: Your Entitlement Box */}
-                            <div className="md:col-span-8 space-y-4">
-                              <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                                    YOUR ENTITLEMENT
-                                  </p>
-                                  <h3 className="text-base sm:text-lg font-light text-white mt-0.5 truncate">
-                                    {pos.artworkTitle}
-                                  </h3>
-                                  {matchedArtwork?.artist?.name && (
-                                    <p className="text-xs text-[#888888]">
-                                      {matchedArtwork.artist.name}
-                                    </p>
-                                  )}
-                                </div>
-                                <span className="px-3 py-1 rounded-full border border-emerald-800/70 bg-emerald-950/40 text-emerald-300 text-[10px] uppercase tracking-[0.12em] shrink-0">
-                                  {pos.enrollmentStatus}
-                                </span>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-black border border-[#1E1E1E] rounded-lg p-3.5 text-xs">
-                                <div>
-                                  <span className="text-[9px] uppercase tracking-[0.14em] text-[#737373] block">
-                                    Collector Tier
-                                  </span>
-                                  <span className="text-white font-mono mt-0.5 block">
-                                    {pos.collectorPositionLabel} · {pos.royaltyPercent.toFixed(2)}%
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-[9px] uppercase tracking-[0.14em] text-[#737373] block">
-                                    Royalty Model
-                                  </span>
-                                  <span className="text-[#CCCCCC] font-mono mt-0.5 block">
-                                    {pos.rateMechanism}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-[9px] uppercase tracking-[0.14em] text-[#737373] block">
-                                    Acquired Date
-                                  </span>
-                                  <span className="text-[#CCCCCC] font-mono tabular-nums mt-0.5 block">
-                                    {formatShortDate(pos.acquiredAt)}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )
-                })()}
-              </div>
-
-              <div className="border border-[#222222] bg-[#070707] rounded-xl p-6 space-y-4">
-                <h2 className="text-xs uppercase tracking-[0.18em] text-white">
-                  SECONDARY ROYALTY DISTRIBUTION LEDGER
-                </h2>
-                {portfolioData.royaltyReceipts.length === 0 ? (
-                  <p className="text-xs text-[#737373] py-6 text-center">
-                    No secondary resale royalty payouts recorded for your collector positions yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#1A1A1A]">
-                    {portfolioData.royaltyReceipts.map((r) => {
-                      const explorer = buildStellarExpertTxUrl(
-                        r.settlementTxHash,
-                        stellarConfig.explorerTxBaseUrl
-                      )
-                      return (
-                        <div
-                          key={`${r.transactionId}-${r.orderId}`}
-                          className="py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs"
-                        >
-                          <div>
-                            <p className="text-white">{r.artworkTitle}</p>
-                            <p className="text-[11px] text-[#737373] font-mono mt-0.5">
-                              {r.orderId} · {r.rateMechanism} ({r.royaltyPercent.toFixed(2)}%) ·{' '}
-                              {formatShortDate(r.date)}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <span className="text-[10px] px-2 py-0.5 border border-[#2A2A2A] font-mono">
-                              {r.status}
-                            </span>
-                            <span className="font-mono text-emerald-300 font-medium">
-                              +{formatUsdc(r.amount)} {r.currency}
-                            </span>
-                            {explorer && (
-                              <a
-                                href={explorer}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] underline text-[#A3A3A3] hover:text-white"
-                              >
-                                <span>Verify</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* PRD §6 Compliance Disclaimer */}
-              <div className="border border-[#222222] bg-[#060606] p-6 text-xs leading-[1.8] text-[#888888]">
-                <p className="text-[10px] uppercase tracking-[0.18em] text-[#CCCCCC] mb-1.5">
-                  COMPLIANCE &amp; ENTITLEMENT DISCLOSURE
-                </p>
-                Tove Heritage royalty allocations apply exclusively to qualifying secondary transfers
-                completed through the platform’s Stellar settlement flow. Collector ownership carries
-                no guarantee of financial appreciation, passive yield, or resale liquidity.
-              </div>
-            </div>
+            <EntitlementView
+              refreshNonce={entitlementRefreshNonce}
+              fallbackCurrency="USDC"
+              onViewWalletRoyalties={() => {
+                setWalletFilter('ROYALTY_RECEIPTS')
+                navigateToTab('wallet', 'filter=ROYALTY_RECEIPTS')
+              }}
+            />
           )}
 
           {/* TAB 4: QUOTATION (Split: Incoming Quotations vs Collector Create/Share) */}
@@ -1705,7 +1456,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => setQuoteSubTab('incoming')}
-                    className={`px-5 py-2.5 text-xs border transition-colors cursor-pointer ${
+                    className={`px-5 py-2.5 rounded-lg text-xs border transition-colors cursor-pointer ${
                       effectiveQuoteSubTab === 'incoming'
                         ? 'bg-white text-black border-white font-medium'
                         : 'border-[#262626] text-[#888888] hover:text-white'
@@ -1717,7 +1468,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     <button
                       type="button"
                       onClick={() => setQuoteSubTab('outgoing')}
-                      className={`px-5 py-2.5 text-xs border transition-colors cursor-pointer inline-flex items-center ${
+                      className={`px-5 py-2.5 rounded-lg text-xs border transition-colors cursor-pointer inline-flex items-center ${
                         effectiveQuoteSubTab === 'outgoing'
                           ? 'bg-white text-black border-white font-medium'
                           : 'border-[#262626] text-[#888888] hover:text-white'
@@ -1754,7 +1505,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               </div>
 
               {!canCreateQuotation && (
-                <div className="border border-[#1F1F1F] bg-[#0A0A0A] rounded-xl px-5 py-4 text-xs text-[#A3A3A3] leading-relaxed">
+                <div className="border border-[#242424] bg-[#121212] rounded-xl px-5 py-4 text-xs text-[#A3A3A3] leading-relaxed">
                   Only artwork owners (Collectors) and Tove Heritage Backoffice can issue quotations. Incoming offers addressed to you will appear here.
                 </div>
               )}
@@ -1762,7 +1513,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               {effectiveQuoteSubTab === 'incoming' ? (
                 <div className="space-y-5">
                   {incomingQuotations.length === 0 ? (
-                    <div className="border border-[#222222] bg-[#060606] rounded-xl p-10 text-center text-xs text-[#737373]">
+                    <div className="border border-[#242424] bg-[#121212] rounded-xl p-10 text-center text-xs text-[#737373]">
                       No incoming quotations received yet. Initiate Acquisition Inquiry on an artwork catalog entry
                       to agree terms with the holder.
                     </div>
@@ -1784,11 +1535,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       return (
                         <div
                           key={q.id}
-                          className="border border-[#222222] bg-[#080808] rounded-xl p-5 sm:p-6 space-y-5"
+                          className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6 space-y-5"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-4">
                             <div className="flex items-center gap-4">
-                              <div className="bg-white p-1.5 w-16 h-14 shrink-0 flex items-center justify-center">
+                              <div className="th-art-mat bg-white p-1.5 w-16 h-14 shrink-0 flex items-center justify-center">
                                 <img
                                   src={resolveMediaUrl(q.artwork.imageUrl)}
                                   alt={q.artwork.title}
@@ -1801,7 +1552,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                     {q.quotationCode}
                                   </span>
                                   <span
-                                    className={`px-2 py-0.5 border text-[10px] uppercase ${getQuotationBadgeClass(
+                                    className={`px-2 py-0.5 rounded-lg border text-[10px] uppercase ${getQuotationBadgeClass(
                                       q.status
                                     )}`}
                                   >
@@ -1838,7 +1589,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                 type="button"
                                 disabled={busyQuotation}
                                 onClick={() => void handleBuyerRespond(q, 'ACCEPTED')}
-                                className="bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
+                                className="rounded-lg bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 Accept &amp; Proceed to Checkout
                               </button>
@@ -1846,7 +1597,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                 type="button"
                                 disabled={busyQuotation}
                                 onClick={() => void handleBuyerRespond(q, 'REJECTED')}
-                                className="border border-red-800/70 px-5 py-2.5 text-xs text-red-300 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
+                                className="rounded-lg border border-red-800/70 px-5 py-2.5 text-xs text-red-300 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 Reject Offer
                               </button>
@@ -1864,7 +1615,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                   void prefetchCheckoutParams(activeWalletKey)
                                 }}
                                 onClick={() => setPayModalQuotation(q)}
-                                className="bg-white text-black px-6 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer"
+                                className="rounded-lg bg-white text-black px-6 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer"
                               >
                                 Open Checkout &amp; Pay with Freighter
                               </button>
@@ -1872,7 +1623,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                 type="button"
                                 disabled={trustlineBusyId === q.id}
                                 onClick={() => void handleAuthorizeTrustlineDirect(q)}
-                                className="border border-[#333333] px-4 py-2.5 text-xs text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
+                                className="rounded-lg border border-[#333333] px-4 py-2.5 text-xs text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
                               >
                                 {trustlineBusyId === q.id
                                   ? 'Authorizing...'
@@ -1892,13 +1643,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                   {q.artwork.certificate?.status || 'VERIFIED'}
                                 </span>
                               </div>
-                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                 {certExplorer && (
                                   <a
                                     href={certExplorer}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 border border-emerald-700/70 px-3 py-1.5 text-[11px] text-emerald-200 hover:text-white"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-700/70 px-3 py-1.5 text-[11px] text-emerald-200 hover:text-white"
                                   >
                                     <span>Stellar Explorer</span>
                                     <ExternalLink className="w-3 h-3" />
@@ -1912,14 +1663,14 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                       initialQuotation: q,
                                     })
                                   }
-                                  className="rounded-full border border-[#333333] px-4 py-1.5 text-[11px] text-white hover:border-white transition-colors cursor-pointer"
+                                  className="rounded-lg border border-[#333333] px-4 py-1.5 text-[11px] text-white hover:border-white transition-colors cursor-pointer"
                                 >
                                   Open Split Modal
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setActiveTab('galleries')}
-                                  className="bg-white text-black px-3 py-1.5 text-[11px] font-medium hover:bg-[#E2E2E2] cursor-pointer"
+                                  onClick={() => navigateToTab('galleries')}
+                                  className="rounded-lg bg-white text-black px-3 py-1.5 text-[11px] font-medium hover:bg-[#E2E2E2] cursor-pointer"
                                 >
                                   View in Galleries →
                                 </button>
@@ -1934,7 +1685,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               ) : (
                 <div className="space-y-6">
                   {/* Full-width Drafts & Ongoing Quotations Header + Filter Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-4 border border-[#1E1E1E] bg-[#060606] rounded-xl px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border border-[#242424] bg-[#121212] rounded-xl px-5 py-4">
                     <div>
                       <h3 className="text-xs uppercase tracking-[0.2em] text-white">
                         DRAFTS &amp; ONGOING QUOTATIONS
@@ -1963,10 +1714,10 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                           key={tab.key}
                           type="button"
                           onClick={() => setOutgoingFilter(tab.key)}
-                          className={`px-3.5 py-1.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-lg text-[11px] border transition-colors cursor-pointer ${
                             outgoingFilter === tab.key
                               ? 'bg-white text-black border-white font-medium'
-                              : 'bg-black border-[#262626] text-[#888888] hover:text-white hover:border-[#444444]'
+                              : 'bg-[#0B0B0B] border-[#242424] text-[#888888] hover:text-white hover:border-[#444444]'
                           }`}
                         >
                           {tab.label}
@@ -1977,7 +1728,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
                   {/* Clean Empty State vs Full-Width Quotation List */}
                   {visibleOutgoingQuotations.length === 0 ? (
-                    <div className="border border-[#222222] bg-[#060606] rounded-xl p-10 sm:p-12 text-center space-y-4">
+                    <div className="border border-[#242424] bg-[#121212] rounded-xl p-10 sm:p-12 text-center space-y-4">
                       <p className="text-sm font-light text-[#CCCCCC]">
                         {outgoingQuotations.length === 0
                           ? 'No drafts or ongoing quotations yet.'
@@ -2028,11 +1779,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                         return (
                           <div
                             key={q.id}
-                            className="border border-[#222222] bg-[#080808] rounded-xl p-5 sm:p-6 space-y-5"
+                            className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6 space-y-5"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-4">
                               <div className="flex items-start gap-4 min-w-0">
-                                <div className="bg-white p-1.5 w-16 h-14 shrink-0 flex items-center justify-center">
+                                <div className="th-art-mat bg-white p-1.5 w-16 h-14 shrink-0 flex items-center justify-center">
                                   <img
                                     src={resolveMediaUrl(q.artwork.imageUrl)}
                                     alt={q.artwork.title}
@@ -2045,7 +1796,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                       {q.quotationCode}
                                     </span>
                                     <span
-                                      className={`px-2.5 py-0.5 border text-[10px] font-mono uppercase tracking-wider ${getQuotationBadgeClass(
+                                      className={`px-2.5 py-0.5 rounded-lg border text-[10px] font-mono uppercase tracking-wider ${getQuotationBadgeClass(
                                         q.status
                                       )}`}
                                     >
@@ -2099,7 +1850,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                             {q.transaction?.paymentStatus === 'PAYMENT_VERIFIED' && (
                               <div className="flex flex-wrap items-center justify-between gap-2 p-3 border border-emerald-700/50 bg-emerald-950/25 text-[11px] rounded-lg">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="px-2 py-0.5 border border-emerald-700/60 bg-emerald-950/50 text-emerald-300 text-[10px] uppercase font-mono">
+                                  <span className="px-2 py-0.5 rounded-lg border border-emerald-700/60 bg-emerald-950/50 text-emerald-300 text-[10px] uppercase font-mono">
                                     COMPLETED · CERTIFICATE VERIFIED
                                   </span>
                                   <span className="text-[#CCCCCC] font-mono">
@@ -2127,7 +1878,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                     type="button"
                                     disabled={busyQuotation}
                                     onClick={() => void handleManageOutgoingQuotation(q.id, 'SEND')}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-white text-black px-4 py-2 text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-white text-black px-4 py-2 text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
                                   >
                                     <Send className="w-3 h-3" />
                                     <span>{isRowBusy ? 'Sending...' : 'Send to Buyer'}</span>
@@ -2144,7 +1895,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                         initialMode: 'edit-draft',
                                       })
                                     }
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#383838] px-4 py-2 text-[11px] text-white hover:border-white transition-colors cursor-pointer disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#383838] px-4 py-2 text-[11px] text-white hover:border-white transition-colors cursor-pointer disabled:opacity-50"
                                   >
                                     <Pencil className="w-3 h-3" />
                                     <span>Edit Draft</span>
@@ -2154,7 +1905,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                     type="button"
                                     disabled={busyQuotation}
                                     onClick={() => void handleDeleteDraftQuotation(q)}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-red-900/70 px-4 py-2 text-[11px] text-red-300 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-900/70 px-4 py-2 text-[11px] text-red-300 hover:border-red-500 transition-colors cursor-pointer disabled:opacity-50"
                                   >
                                     <Trash2 className="w-3 h-3" />
                                     <span>{isRowBusy ? 'Deleting...' : 'Delete'}</span>
@@ -2171,7 +1922,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                         initialMode: 'view',
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 rounded-full border border-white/50 px-4 py-1.5 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-white/50 px-4 py-1.5 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
                                   >
                                     <span>Open Flow Modal</span>
                                   </button>
@@ -2184,7 +1935,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                         `${window.location.origin}/quotations/${q.quotationCode}`
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 border border-[#333333] px-3.5 py-1.5 text-[11px] text-[#CCCCCC] hover:text-white cursor-pointer"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#333333] px-3.5 py-1.5 text-[11px] text-[#CCCCCC] hover:text-white cursor-pointer"
                                   >
                                     {copiedKey === q.id ? (
                                       <Check className="w-3 h-3 text-emerald-400" />
@@ -2201,7 +1952,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                       onClick={() =>
                                         void handleManageOutgoingQuotation(q.id, 'CANCEL')
                                       }
-                                      className="border border-red-800/70 px-3.5 py-1.5 text-[11px] text-red-300 hover:border-red-500 cursor-pointer disabled:opacity-50"
+                                      className="rounded-lg border border-red-800/70 px-3.5 py-1.5 text-[11px] text-red-300 hover:border-red-500 cursor-pointer disabled:opacity-50"
                                     >
                                       Cancel Quotation
                                     </button>
@@ -2219,377 +1970,9 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             </div>
           )}
 
-          {/* PROFILE & SELF-SERVICE ACCOUNT SECURITY (NO WALLET DATA EXPOSED) */}
+          {/* PROFILE & SELF-SERVICE ACCOUNT SECURITY (profile-v5 design) */}
           {activeTab === 'profile' && (
-            <div className="space-y-8 max-w-4xl">
-              <form
-                onSubmit={handleSaveCollectorProfile}
-                className="space-y-6"
-              >
-                {/* Avatar Upload & Locked Identity Badges */}
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-6 space-y-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1A1A1A] pb-6">
-                    <div className="flex items-center gap-4">
-                      <img
-                        src={resolveMediaUrl(
-                          profileForm.profilePhoto || user?.profilePhoto || avatarLorenzo
-                        )}
-                        alt={profileForm.fullName || user?.fullName || 'Collector'}
-                        loading="eager"
-                        decoding="async"
-                        className="w-20 h-20 rounded-full object-cover border border-[#333333] bg-black"
-                      />
-                      <div>
-                        <p className="text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-                          PROFILE PHOTO &amp; IDENTITY
-                        </p>
-                        <h2 className="text-lg font-light text-white mt-1">
-                          {user?.fullName || 'Collector'}
-                        </h2>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <input
-                            ref={photoInputRef}
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            className="hidden"
-                            onChange={(e) => void handleProfilePhotoFileChange(e)}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => photoInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 border border-[#333333] bg-black px-3 py-1.5 text-[11px] text-white hover:border-white transition-colors cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>Upload Photo</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('galleries')}
-                            className="text-[11px] text-[#737373] hover:text-white cursor-pointer"
-                          >
-                            ← Back to Galleries
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right space-y-1">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#2A2A2A] bg-black text-[10px] font-mono uppercase text-[#CCCCCC]">
-                        <Lock className="w-3 h-3 text-[#737373]" />
-                        KYC: {user?.kycStatus || 'NOT_SUBMITTED'}
-                      </span>
-                      <p className="text-[10px] text-[#666666]">
-                        Freighter payout settings stay private in My Vault / Wallet.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Read-Only Locked System Fields */}
-                  <div>
-                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373] mb-3">
-                      LOCKED ACCOUNT CREDENTIALS (READ-ONLY)
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                      <div className="border border-[#1E1E1E] bg-[#0C0C0C] px-3.5 py-2.5 rounded-lg">
-                        <span className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#666666]">
-                          <span>Email</span>
-                          <Lock className="w-3 h-3" />
-                        </span>
-                        <p className="mt-1 font-mono text-[#737373] truncate">
-                          {user?.email || '—'}
-                        </p>
-                      </div>
-
-                      <div className="border border-[#1E1E1E] bg-[#0C0C0C] px-3.5 py-2.5 rounded-lg">
-                        <span className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#666666]">
-                          <span>Collector Code</span>
-                          <Lock className="w-3 h-3" />
-                        </span>
-                        <p className="mt-1 font-mono text-[#737373]">{memberTag}</p>
-                      </div>
-
-                      <div className="border border-[#1E1E1E] bg-[#0C0C0C] px-3.5 py-2.5 rounded-lg">
-                        <span className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#666666]">
-                          <span>Role / Tier</span>
-                          <Lock className="w-3 h-3" />
-                        </span>
-                        <p className="mt-1 font-mono text-[#737373]">
-                          {user?.role || 'COLLECTOR'} · {user?.tierBadge || 'PATRON'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Editable Collector Details & Inquiry Channels */}
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-6 space-y-5">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-                      EDITABLE COLLECTOR DETAILS
-                    </p>
-                    <h3 className="text-base font-light text-white mt-1">
-                      Identity &amp; Private Acquisition Inquiry Channels
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div className="space-y-1.5">
-                      <label className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                        <span>FULL NAME</span>
-                        {user?.kycStatus === 'VERIFIED' && (
-                          <span className="inline-flex items-center gap-1 text-amber-300">
-                            <Lock className="w-3 h-3" /> KYC Verified
-                          </span>
-                        )}
-                      </label>
-                      <input
-                        type="text"
-                        readOnly={user?.kycStatus === 'VERIFIED'}
-                        value={profileForm.fullName}
-                        onChange={(e) =>
-                          setProfileForm((f) => ({ ...f, fullName: e.target.value }))
-                        }
-                        className={`w-full border px-3 py-2.5 focus:outline-none ${
-                          user?.kycStatus === 'VERIFIED'
-                            ? 'bg-[#0C0C0C] border-[#1E1E1E] text-[#737373] cursor-not-allowed'
-                            : 'bg-black border-[#262626] text-white focus:border-white'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                        COUNTRY
-                      </label>
-                      <input
-                        type="text"
-                        value={profileForm.country}
-                        onChange={(e) =>
-                          setProfileForm((f) => ({ ...f, country: e.target.value }))
-                        }
-                        className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                        PHONE NUMBER
-                      </label>
-                      <input
-                        type="text"
-                        value={profileForm.phoneNumber}
-                        onChange={(e) =>
-                          setProfileForm((f) => ({ ...f, phoneNumber: e.target.value }))
-                        }
-                        className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                        WHATSAPP / TELEGRAM INQUIRY LINK
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="https://wa.me/... or https://t.me/..."
-                        value={profileForm.whatsappLink}
-                        onChange={(e) =>
-                          setProfileForm((f) => ({ ...f, whatsappLink: e.target.value }))
-                        }
-                        className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Conditional KYC Verification / Revision Submission */}
-                <div className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-                        KYC COMPLIANCE DOCUMENTS
-                      </p>
-                      <h3 className="text-base font-light text-white mt-1">
-                        Collector Identity Verification
-                      </h3>
-                    </div>
-                    <span className="px-2.5 py-1 border border-[#2A2A2A] bg-black text-[10px] font-mono uppercase text-[#CCCCCC]">
-                      {user?.kycStatus || 'NOT_SUBMITTED'}
-                    </span>
-                  </div>
-
-                  {user?.kycRevisionNote &&
-                    (user.kycStatus === 'REQUIRES_REVISION' ||
-                      user.kycStatus === 'REJECTED') && (
-                      <div className="border border-amber-700/60 bg-amber-950/30 p-3.5 text-xs text-amber-200">
-                        <p className="font-medium uppercase tracking-wider text-[10px] mb-1">
-                          Backoffice Revision Note
-                        </p>
-                        <p>{user.kycRevisionNote}</p>
-                      </div>
-                    )}
-
-                  {user?.kycStatus === 'NOT_SUBMITTED' ||
-                  user?.kycStatus === 'REJECTED' ||
-                  user?.kycStatus === 'REQUIRES_REVISION' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                      <div className="border border-[#222222] bg-black p-4 rounded-lg space-y-2.5">
-                        <p className="text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                          GOVERNMENT ID / PASSPORT
-                        </p>
-                        <input
-                          ref={kycDocInputRef}
-                          type="file"
-                          accept="image/*,.pdf"
-                          className="hidden"
-                          onChange={(e) => void handleKycFileUpload(e, 'kycDocumentUrl')}
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => kycDocInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 border border-[#333333] px-3 py-1.5 text-[11px] text-white hover:border-white cursor-pointer"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>
-                              {profileForm.kycDocumentUrl ? 'Replace Document' : 'Upload Document'}
-                            </span>
-                          </button>
-                          <span className="text-[10px] font-mono text-[#737373]">
-                            {profileForm.kycDocumentUrl ? 'Attached' : 'Required'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="border border-[#222222] bg-black p-4 rounded-lg space-y-2.5">
-                        <p className="text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                          SELFIE WITH ID (OPTIONAL)
-                        </p>
-                        <input
-                          ref={kycSelfieInputRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => void handleKycFileUpload(e, 'kycSelfieUrl')}
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => kycSelfieInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 border border-[#333333] px-3 py-1.5 text-[11px] text-white hover:border-white cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>
-                              {profileForm.kycSelfieUrl ? 'Replace Selfie' : 'Upload Selfie'}
-                            </span>
-                          </button>
-                          <span className="text-[10px] font-mono text-[#737373]">
-                            {profileForm.kycSelfieUrl ? 'Attached' : 'Optional'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="border border-[#1E1E1E] bg-[#0C0C0C] p-4 rounded-lg flex items-center gap-3 text-xs text-[#737373]">
-                      <Lock className="w-4 h-4 shrink-0" />
-                      <span>
-                        {user?.kycStatus === 'VERIFIED'
-                          ? 'Your Collector KYC identity is verified and locked for provenance compliance.'
-                          : 'Your KYC submission is currently under Backoffice compliance review.'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <button
-                    type="submit"
-                    disabled={savingProfile}
-                    className="bg-white text-black px-6 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {savingProfile ? 'Saving Profile...' : 'Save Profile Changes'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Self-Service Reset / Change Password Card */}
-              <form
-                onSubmit={handleChangeOwnPassword}
-                className="border border-[#222222] bg-[#0A0A0A] rounded-xl p-6 space-y-5"
-              >
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-                    ACCOUNT SECURITY
-                  </p>
-                  <h3 className="text-base font-light text-white mt-1">
-                    Reset / Change Password
-                  </h3>
-                  <p className="text-[11px] text-[#737373] mt-1">
-                    Passwords are verified and hashed directly on the server. Minimum 8 characters.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                      CURRENT PASSWORD
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="current-password"
-                      value={passwordForm.currentPassword}
-                      onChange={(e) =>
-                        setPasswordForm((p) => ({
-                          ...p,
-                          currentPassword: e.target.value,
-                        }))
-                      }
-                      className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                      NEW PASSWORD
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={passwordForm.newPassword}
-                      onChange={(e) =>
-                        setPasswordForm((p) => ({ ...p, newPassword: e.target.value }))
-                      }
-                      className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.14em] text-[#888888]">
-                      CONFIRM NEW PASSWORD
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={passwordForm.confirmPassword}
-                      onChange={(e) =>
-                        setPasswordForm((p) => ({
-                          ...p,
-                          confirmPassword: e.target.value,
-                        }))
-                      }
-                      className="w-full bg-black border border-[#262626] px-3 py-2.5 text-white focus:outline-none focus:border-white"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={changingPassword}
-                  className="inline-flex items-center gap-2 bg-white text-black px-5 py-2.5 text-xs font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>{changingPassword ? 'Updating Password...' : 'Update Password'}</span>
-                </button>
-              </form>
-            </div>
+            <ProfileSecurityView saveBarLeftOffsetClassName="left-0 lg:left-72" />
           )}
         </main>
       </div>
@@ -2602,72 +1985,75 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             role="dialog"
             aria-modal="true"
             aria-label="My Vault Navigation Drawer"
-            className="hidden md:flex lg:hidden fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm"
+            className="th-modal-backdrop hidden md:flex lg:hidden fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm"
             onClick={() => setMobileDrawerOpen(false)}
           >
             <aside
               onClick={(e) => e.stopPropagation()}
-              className="w-[300px] max-w-[85vw] h-[100dvh] bg-[#040404] border-r border-[#1F1F1F] flex flex-col overflow-hidden shadow-2xl"
+              className="w-[300px] max-w-[85vw] h-[100dvh] bg-[#121212] border-r border-[#242424] flex flex-col overflow-hidden shadow-2xl"
             >
-              <div className="shrink-0 flex items-center justify-between px-6 py-5 border-b border-[#181818]">
-                <Link
-                  to="/"
-                  onClick={() => setMobileDrawerOpen(false)}
-                  className="inline-flex items-center gap-2 text-xs tracking-[0.14em] uppercase text-[#CCCCCC] hover:text-white transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4 stroke-[1.5]" />
-                  <span>HOME</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => setMobileDrawerOpen(false)}
-                  aria-label="Close My Vault navigation drawer"
-                  className="w-8 h-8 rounded-full border border-[#222222] flex items-center justify-center text-[#A3A3A3] hover:text-white hover:border-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div className="shrink-0 flex items-center justify-between px-6 py-5 border-b border-[#242424]">
+                <h2 className="font-serif text-[24px] leading-none font-normal tracking-tight text-white">
+                  My Vault
+                </h2>
+                <div className="flex items-center gap-2">
+                  <ThemeToggleSwitch />
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(false)}
+                    aria-label="Close My Vault navigation drawer"
+                    className="w-8 h-8 rounded-lg border border-[#242424] flex items-center justify-center text-[#A3A3A3] hover:text-white hover:border-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div
                 data-lenis-prevent
                 className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('profile')
-                    setMobileDrawerOpen(false)
-                  }}
-                  className={`w-full rounded-xl border p-4 flex flex-col items-center text-center transition-colors cursor-pointer ${
-                    activeTab === 'profile'
-                      ? 'border-white/40 bg-[#111111]'
-                      : 'border-[#222222] bg-[#0A0A0A] hover:border-white/25'
-                  }`}
-                >
-                  <img
-                    src={resolveMediaUrl(user?.profilePhoto || avatarLorenzo)}
-                    alt={user?.fullName || 'Collector'}
-                    loading="eager"
-                    decoding="async"
-                    className="w-16 h-16 rounded-full object-cover border border-[#222222]"
-                  />
-                  <h2 className="text-sm font-medium text-white mt-3">
-                    {user?.fullName || 'Collector'}
-                  </h2>
-                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-                    <span className="text-[9px] px-2 py-0.5 rounded bg-[#181818] border border-[#2A2A2A] text-[#CCCCCC] font-mono tracking-wider">
-                      {memberTag}
-                    </span>
-                    <span className="text-[9px] px-2.5 py-0.5 rounded bg-[#7C4015]/80 text-[#F3B079] tracking-wider font-medium uppercase">
-                      {user?.tierBadge || 'PATRON'}
-                    </span>
+                <div className="flex flex-col items-center text-center">
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+                    }}
+                    className="th-photo-scrim th-photo-keep w-16 h-16 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-base tracking-[0.06em] text-[#f2f2f2] select-none"
+                  >
+                    {collectorInitials}
                   </div>
-                  <span className="mt-2.5 text-[10px] uppercase tracking-[0.16em] text-[#888888]">
-                    Edit Profile →
-                  </span>
-                </button>
+                  <p className="text-sm font-medium text-white mt-3 max-w-full truncate">
+                    {user?.fullName || user?.username || 'Collector'}
+                  </p>
+                  <div className="mt-3 w-full rounded-xl border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                    <div className="min-w-0">
+                      <span className="block text-[9px] uppercase tracking-[0.16em] text-[#666666]">
+                        WALLET ADDRESS
+                      </span>
+                      <span className="block font-mono text-[11px] text-[#CCCCCC] truncate mt-0.5">
+                        {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!activeWalletKey}
+                      onClick={() =>
+                        activeWalletKey && handleCopyText('drawer-wallet', activeWalletKey)
+                      }
+                      aria-label="Copy Stellar wallet address"
+                      className="p-1.5 rounded-lg text-[#888888] hover:text-white transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+                    >
+                      {copiedKey === 'drawer-wallet' ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-                <nav className="mt-6 space-y-2" aria-label="Mobile My Vault Navigation">
+                <nav className="mt-6 space-y-1.5" aria-label="Mobile My Vault Navigation">
                   {SIDEBAR_ITEMS.map((item) => {
                     const Icon = item.icon
                     const isActive = activeTab === item.id
@@ -2677,13 +2063,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                         key={item.id}
                         type="button"
                         onClick={() => {
-                          setActiveTab(item.id)
+                          navigateToTab(item.id)
                           setMobileDrawerOpen(false)
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-xl transition-all cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-r-lg transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-gradient-to-r from-[#2E2E2E]/90 via-[#151515]/85 to-transparent border border-white/25 text-white font-medium'
-                            : 'text-[#8C8C8C] hover:text-white border border-transparent font-light'
+                            ? 'bg-gradient-to-r from-white/15 via-white/5 to-transparent border-l-2 border-white text-white font-medium'
+                            : 'border-l-2 border-transparent text-[#8C8C8C] hover:text-white hover:bg-white/[0.03] font-light'
                         }`}
                       >
                         <span className="inline-flex items-center gap-3">
@@ -2701,36 +2087,17 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 </nav>
               </div>
 
-              <div className="shrink-0 px-6 py-5 border-t border-[#181818] space-y-4 text-[11px]">
-                <WalletConnectButton
-                  compact
-                  connected={walletConnected}
-                  address={activeWalletKey}
-                  balanceXlm={xlmBalance}
-                  isWrongNetwork={isWrongNetwork}
-                  connecting={walletConnecting}
-                  onConnect={() => void connectWallet().catch(() => {})}
-                  onDisconnect={disconnectWallet}
-                />
-                <div className="flex items-center justify-between text-[#737373]">
-                  <Link
-                    to="/artists"
-                    onClick={() => setMobileDrawerOpen(false)}
-                    className="hover:text-white transition-colors"
-                  >
-                    Public Gallery →
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false)
-                      logout()
-                    }}
-                    className="hover:text-white transition-colors cursor-pointer"
-                  >
-                    Sign Out
-                  </button>
-                </div>
+              <div className="shrink-0 px-6 py-5 border-t border-[#181818] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false)
+                    logout()
+                  }}
+                  className="text-[#737373] hover:text-white transition-colors cursor-pointer"
+                >
+                  Sign Out
+                </button>
               </div>
             </aside>
           </div>,
@@ -2752,68 +2119,53 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             id: item.id,
             label: item.label,
             icon: item.icon,
+            to: TAB_ROUTE_MAP[item.id],
             active: activeTab === item.id,
             badge:
               item.id === 'quotation' && pendingActionCount > 0
                 ? pendingActionCount
                 : undefined,
-            onClick: () => setActiveTab(item.id),
           }))
         }
         renderExpanded={(close) => (
           <div className="space-y-2.5 text-xs">
-            <div className="flex items-center gap-3 px-2 py-2 rounded-2xl bg-black/60 border border-white/10">
-              <img
-                src={resolveMediaUrl(user?.profilePhoto || avatarLorenzo)}
-                alt={user?.fullName || 'Collector'}
-                loading="eager"
-                decoding="async"
-                className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
-              />
+            <div className="flex items-center gap-3 px-2 py-2 rounded-xl bg-[#161616] border border-[#242424]">
+              <div
+                aria-hidden="true"
+                style={{
+                  background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+                }}
+                className="th-photo-scrim th-photo-keep w-10 h-10 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-xs text-[#f2f2f2] shrink-0 select-none"
+              >
+                {collectorInitials}
+              </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-white truncate">
-                  {user?.fullName || 'Collector'}
+                  {user?.fullName || user?.username || 'Collector'}
                 </p>
                 <p className="text-[10px] font-mono text-[#888888] truncate">
-                  {memberTag} · {user?.tierBadge || 'PATRON'}
+                  {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
                 </p>
               </div>
+              {activeWalletKey && (
+                <button
+                  type="button"
+                  onClick={() => handleCopyText('island-wallet', activeWalletKey)}
+                  aria-label="Copy Stellar wallet address"
+                  className="p-1.5 rounded-lg text-[#888888] hover:text-white cursor-pointer shrink-0"
+                >
+                  {copiedKey === 'island-wallet' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
             </div>
 
             <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('profile')
-                  close()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-colors cursor-pointer ${
-                  activeTab === 'profile'
-                    ? 'bg-white text-black font-medium'
-                    : 'text-[#D4D4D4] hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <UserCog className="w-4 h-4 stroke-[1.75]" />
-                  <span>Edit Profile</span>
-                </span>
-                <span className="text-[10px] font-mono opacity-70">KYC</span>
-              </button>
-
-              <Link
-                to="/artists"
-                onClick={close}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <ExternalLink className="w-4 h-4 stroke-[1.75]" />
-                  <span>Public Gallery</span>
-                </span>
-                <span className="text-[10px] opacity-60">→</span>
-              </Link>
-
               {walletConnected && activeWalletKey ? (
-                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-white/10 bg-black/50">
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#242424] bg-[#161616]">
                   <div className="min-w-0">
                     <span className="block text-[9px] uppercase tracking-[0.14em] text-emerald-400">
                       Stellar Wallet Connected
@@ -2829,7 +2181,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       disconnectWallet()
                       close()
                     }}
-                    className="px-2.5 py-1 rounded-full border border-white/20 text-[10px] text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
+                    className="px-2.5 py-1 rounded-lg border border-white/20 text-[10px] text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
                   >
                     Disconnect
                   </button>
@@ -2843,7 +2195,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       .then(() => close())
                       .catch(() => {})
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Wallet className="w-4 h-4 stroke-[1.75]" />
@@ -2860,7 +2212,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   close()
                   logout()
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-red-300 hover:bg-red-950/40 hover:text-red-200 transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-red-300 hover:bg-red-950/40 hover:text-red-200 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4 stroke-[1.75]" />
                 <span>Sign Out</span>

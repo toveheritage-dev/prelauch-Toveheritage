@@ -1,39 +1,70 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { AlertTriangle, Home, Info, Mail, Palette, ShieldCheck, User } from 'lucide-react'
+import toveLogo from '../assets/tove-logo.png'
 import { useAuth } from '../context/useAuth'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import { prefetchGalleryCore } from '../services/galleryCache'
+import { slowScrollToElementId } from '../utils/publicEditorialScroll'
 import MobileDynamicIsland, { type DynamicIslandNavItem } from './MobileDynamicIsland'
+import ThemeToggleSwitch from './ThemeToggleSwitch'
+import '../styles/publicEditorial.css'
 
-const NAV_ITEMS = [
-  { label: 'ARTIST', path: '/artists' },
-  { label: 'INFORMATION', path: '/information' },
-  { label: 'CONTACT', path: '/contact' },
-]
+interface NavbarProps {
+  isContactOpen?: boolean
+  onOpenContact?: (triggerEl?: HTMLElement | null) => void
+}
 
-export default function Navbar() {
+export default function Navbar({ isContactOpen = false, onOpenContact }: NavbarProps) {
   const location = useLocation()
   const { user, isAuthenticated } = useAuth()
   const { isWrongNetwork, walletError } = useStellarWallet()
-  const [scrolled, setScrolled] = useState(false)
+  const contactBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [isScrolledDown, setIsScrolledDown] = useState(false)
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24)
-    onScroll()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+    const syncScroll = () => {
+      if (document.body.classList.contains('modal-open')) return
+      setIsScrolledDown(window.scrollY > 10)
+    }
 
-  const isHome = location.pathname === '/'
+    syncScroll()
+    window.addEventListener('scroll', syncScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', syncScroll)
+    }
+  }, [location.pathname])
+
+  const isBeranda = location.pathname === '/home'
+  const isInformation = location.pathname === '/' || location.pathname === '/information'
+  const isArtists =
+    location.pathname.startsWith('/artists') ||
+    location.pathname.startsWith('/artworks')
+
+  const handleLogoClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (isBeranda) {
+      e.preventDefault()
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
+    window.scrollTo(0, 0)
+  }
 
   const accountTarget = !isAuthenticated
     ? '/login'
     : user?.role === 'BACKOFFICE'
       ? '/backoffice'
       : user?.kycStatus === 'VERIFIED'
-        ? '/dashboard'
+        ? '/myvault/galleries'
         : '/onboarding/kyc'
+
+  const accountLabel = !isAuthenticated
+    ? 'LOGIN / SIGNUP'
+    : user?.role === 'BACKOFFICE'
+      ? 'ADMIN'
+      : user?.kycStatus === 'VERIFIED'
+        ? 'MY VAULT'
+        : 'COMPLETE KYC'
 
   const accountTitle = !isAuthenticated
     ? 'Login / Sign Up'
@@ -45,120 +76,169 @@ export default function Navbar() {
 
   const isNavActive = (itemPath: string) => {
     if (itemPath === '/artists') {
-      return (
-        location.pathname.startsWith('/artists') ||
-        location.pathname.startsWith('/artworks')
-      )
+      return isArtists
     }
     return location.pathname.startsWith(itemPath)
   }
 
-  const profileShortLabel = !isAuthenticated
-    ? 'Profile'
+  const accountMobileLabel = !isAuthenticated
+    ? 'Login/Signup'
     : user?.role === 'BACKOFFICE'
       ? 'Admin'
       : user?.kycStatus === 'VERIFIED'
-        ? 'Vault'
-        : 'Profile'
+        ? 'My Vault'
+        : 'Complete KYC'
 
   const publicMobileItems: DynamicIslandNavItem[] = [
     {
       id: 'home',
       label: 'Home',
       icon: Home,
-      to: '/',
-      active: isHome,
-    },
-    {
-      id: 'artist',
-      label: 'Artist',
-      icon: Palette,
-      to: '/artists',
-      active: isNavActive('/artists'),
+      to: '/home',
+      active: !isContactOpen && isBeranda,
       onPrefetch: prefetchGalleryCore,
     },
     {
       id: 'information',
       label: 'Information',
       icon: Info,
-      to: '/information',
-      active: isNavActive('/information'),
+      to: '/',
+      active: !isContactOpen && isInformation,
+    },
+    {
+      id: 'artist',
+      label: 'The Artists',
+      icon: Palette,
+      to: '/artists',
+      active: !isContactOpen && isArtists,
+      onPrefetch: prefetchGalleryCore,
     },
     {
       id: 'contact',
       label: 'Contact',
       icon: Mail,
-      to: '/contact',
-      active: isNavActive('/contact'),
+      active: isContactOpen || isNavActive('/contact'),
+      onClick: () => onOpenContact?.(null),
     },
     {
       id: 'account',
-      label: profileShortLabel,
+      label: accountMobileLabel,
       icon: user?.role === 'BACKOFFICE' ? ShieldCheck : User,
       to: accountTarget,
       active: false,
     },
   ]
 
+  const desktopLinkClass =
+    'text-[12px] lg:text-[13px] font-normal tracking-[0.1em] uppercase text-white no-underline hover:opacity-70 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4 whitespace-nowrap'
+
   return (
     <>
       <header
-        className={`fixed top-0 inset-x-0 z-50 transition-colors duration-300 ${
-          scrolled
-            ? 'md:bg-black/92 md:backdrop-blur-md md:border-b md:border-[#161616]'
-            : 'md:bg-gradient-to-b md:from-black/90 md:via-black/55 md:to-transparent'
+        className={`th-pub-scope th-pub-header transition-all duration-300 ease-out ${
+          isScrolledDown ? 'th-pub-header--scrolled' : 'th-pub-header--at-top'
         }`}
       >
-        <div className="hidden md:flex max-w-[1440px] mx-auto px-5 sm:px-6 md:px-14 h-20 md:h-24 items-center justify-between gap-4">
-          {/* Left: Clean Circular Account Avatar (Desktop md+) */}
-          <div className="flex items-center shrink-0">
+        {/* Compact Mobile Top Bar (< md) */}
+        <div className="flex md:hidden items-center justify-between h-[58px] px-5">
+          <Link
+            to="/home"
+            onClick={handleLogoClick}
+            onMouseEnter={prefetchGalleryCore}
+            aria-current={isBeranda ? 'page' : undefined}
+            aria-label="Tove Heritage Home"
+            className="block shrink-0 hover:opacity-80 transition-opacity"
+          >
+            <img
+              src={toveLogo}
+              alt="Tove Heritage logo"
+              loading="eager"
+              decoding="async"
+              className="th-logo-adaptive w-8 h-8 object-contain block transition-[filter] duration-200"
+            />
+          </Link>
+
+          <Link
+            to={accountTarget}
+            title={accountTitle}
+            className="text-[11px] font-normal tracking-[0.1em] uppercase text-white no-underline hover:opacity-70 transition-opacity whitespace-nowrap"
+          >
+            {accountLabel}
+          </Link>
+        </div>
+
+        {/* Slim & Constrained Desktop Navbar (>= md) */}
+        <div className="hidden md:flex max-w-7xl mx-auto w-full px-6 lg:px-10 h-[76px] items-center justify-between gap-4">
+          <div className="flex items-center gap-6 lg:gap-8 min-w-0">
+            <Link
+              to="/home"
+              onClick={handleLogoClick}
+              onMouseEnter={prefetchGalleryCore}
+              aria-current={isBeranda ? 'page' : undefined}
+              aria-label="Tove Heritage Home"
+              className="block shrink-0 hover:opacity-80 transition-opacity focus-visible:outline focus-visible:outline-1 focus-visible:outline-white focus-visible:outline-offset-4"
+            >
+              <img
+                src={toveLogo}
+                alt="Tove Heritage logo"
+                loading="eager"
+                decoding="async"
+                className="th-logo-adaptive w-9 h-9 lg:w-[40px] lg:h-[40px] object-contain block transition-[filter] duration-200"
+              />
+            </Link>
+
             <Link
               to={accountTarget}
               title={accountTitle}
-              className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 hover:bg-[#EAEAEA] transition-transform duration-200 shrink-0"
-              aria-label={accountTitle}
+              className={desktopLinkClass}
             >
-              <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current">
-                <circle cx="12" cy="8.5" r="3.6" />
-                <path d="M5.2 20.2C6.4 16.9 9 15.2 12 15.2C15 15.2 17.6 16.9 18.8 20.2H5.2Z" />
-              </svg>
+              {accountLabel}
             </Link>
           </div>
 
-          {/* Center: Clean Editorial 3-Link Menu (ARTIST · INFORMATION · CONTACT) */}
-          <nav className="flex items-center justify-between w-[54%] max-w-[680px]">
-            {NAV_ITEMS.map((item) => {
-              const active = isNavActive(item.path)
-              const linkColor = isHome
-                ? 'text-[#E5E5E5] hover:text-white'
-                : active
-                  ? 'text-white'
-                  : 'text-[#848484] hover:text-[#E5E5E5]'
+          <nav
+            aria-label="Main"
+            className="flex items-center gap-7 lg:gap-9 shrink-0"
+          >
+            <Link
+              to="/artists"
+              onMouseEnter={prefetchGalleryCore}
+              onFocus={prefetchGalleryCore}
+              aria-current={!isContactOpen && isArtists ? 'page' : undefined}
+              className={desktopLinkClass}
+            >
+              The Artists
+            </Link>
 
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onMouseEnter={() => {
-                    if (item.path === '/artists') prefetchGalleryCore()
-                  }}
-                  onFocus={() => {
-                    if (item.path === '/artists') prefetchGalleryCore()
-                  }}
-                  className={`text-[13px] font-light tracking-[0.16em] uppercase transition-colors duration-200 ${linkColor}`}
-                >
-                  {item.label}
-                </Link>
-              )
-            })}
+            <Link
+              to="/"
+              onClick={(e) => {
+                if (isInformation) {
+                  e.preventDefault()
+                  slowScrollToElementId('information')
+                }
+              }}
+              aria-current={!isContactOpen && isInformation ? 'page' : undefined}
+              className={desktopLinkClass}
+            >
+              Information
+            </Link>
+
+            <button
+              ref={contactBtnRef}
+              type="button"
+              onClick={(e) => onOpenContact?.(e.currentTarget)}
+              className={`${desktopLinkClass} bg-transparent border-0 p-0 cursor-pointer`}
+            >
+              Contact
+            </button>
+
+            <ThemeToggleSwitch />
           </nav>
-
-          {/* Right: Desktop negative space */}
-          <div className="w-9 shrink-0" aria-hidden="true" />
         </div>
 
         {(isWrongNetwork || walletError) && (
-          <div className="bg-[#0A0A0A]/95 border-y border-amber-700/60 px-5 sm:px-6 md:px-14 py-2 text-[11px] text-amber-200 flex items-center justify-center gap-2 text-center">
+          <div className="bg-[#0B0B0B]/95 border-y border-amber-700/60 px-5 sm:px-6 md:px-10 py-2 text-[11px] text-amber-200 flex items-center justify-center gap-2 text-center">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>
               {isWrongNetwork
@@ -172,6 +252,7 @@ export default function Navbar() {
       {/* Mobile Dynamic Island Bottom Menu (< md) */}
       <MobileDynamicIsland
         items={publicMobileItems}
+        hidden={isContactOpen}
         layoutId="public-island-active-pill"
         ariaLabel="Tove Heritage public mobile navigation"
       />

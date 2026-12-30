@@ -43,6 +43,21 @@ export const authApi = {
     api.post<ApiAuthPayload>('/auth/login', payload, { skipAuth: true }),
 
   getMe: () => api.get<ApiUser>('/auth/me'),
+
+  changePassword: (payload: {
+    currentPassword: string
+    newPassword: string
+    confirmPassword?: string
+  }) => api.post<{ changed: boolean; updatedAt: string }>('/auth/password', payload),
+}
+
+export const profileApi = {
+  get: () => api.get<ApiUser>('/profile'),
+  update: (payload: {
+    username?: string
+    email?: string
+    contactLink?: string
+  }) => api.patch<ApiUser>('/profile', payload),
 }
 
 export const usersApi = {

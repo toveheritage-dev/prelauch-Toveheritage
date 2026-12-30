@@ -9,6 +9,49 @@ import {
   type RoyaltyDistributionResult,
 } from './royalty.service'
 
+function decimalValueToScaledCents(value: unknown): bigint {
+  if (value === null || value === undefined) return 0n
+  const raw =
+    typeof value === 'object' && value !== null && 'toString' in value
+      ? String((value as { toString(): string }).toString()).trim()
+      : String(value).trim()
+  if (!raw) return 0n
+  const negative = raw.startsWith('-')
+  const unsigned = negative ? raw.slice(1) : raw.startsWith('+') ? raw.slice(1) : raw
+  if (!/^\d+(\.\d+)?$/.test(unsigned)) return 0n
+
+  const [wholeRaw, fracRaw = ''] = unsigned.split('.')
+  const fracPadded = `${fracRaw}000`
+  const twoDigits = fracPadded.slice(0, 2)
+  const thirdDigit = Number(fracPadded[2] || '0')
+  let cents = BigInt(wholeRaw || '0') * 100n + BigInt(twoDigits)
+  if (thirdDigit >= 5) {
+    cents += 1n
+  }
+  return negative ? -cents : cents
+}
+
+function scaledCentsToDecimalString(cents: bigint): string {
+  const negative = cents < 0n
+  const abs = negative ? -cents : cents
+  const whole = abs / 100n
+  const frac = String(abs % 100n).padStart(2, '0')
+  return `${negative ? '-' : ''}${whole.toString()}.${frac}`
+}
+
+function deriveArtworkShortCode(title: string, collectorPosition: number): string {
+  const words = title
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  const letters =
+    words.length >= 2
+      ? `${words[0][0]}${words[1][0]}`
+      : (words[0] || 'TH').slice(0, 2)
+  return `${letters.toUpperCase()}-${String(collectorPosition).padStart(2, '0')}`
+}
+
 export async function getCollectorPortfolio(userId: string) {
   const [
     user,
@@ -156,18 +199,37 @@ export async function getCollectorPortfolio(userId: string) {
     artworkTitle: string
     currency: string
     amount: number
+    amountDecimal: string
     royaltyPercent: number
+    royaltyPercentDecimal: string
     rateMechanism: string
     status: 'PENDING' | 'SETTLED' | 'SUCCEEDED' | 'FAILED_RETRYABLE'
     settlementTxHash: string | null
     date: Date
   }> = []
 
+  const receiptCentsList: Array<{
+    artworkId: string
+    cents: bigint
+    settled: boolean
+  }> = []
+
+  const isSettledStatus = (status: string) =>
+    status === 'SETTLED' || status === 'SUCCEEDED'
+
   for (const tx of allTransactions) {
     const breakdown = tx.royaltyBreakdown as unknown as RoyaltyDistributionResult | null
     const shares = breakdown?.collectorRoyalties ?? []
     for (const share of shares) {
       if (share.ownerId === userId) {
+        const shareCents = decimalValueToScaledCents(share.amount)
+        const percentCents = decimalValueToScaledCents(share.royaltyPercent)
+        const settled = isSettledStatus(tx.settlementStatus)
+        receiptCentsList.push({
+          artworkId: tx.quotation.artwork.id,
+          cents: shareCents,
+          settled,
+        })
         royaltyReceipts.push({
           transactionId: tx.id,
           orderId: tx.orderId,
@@ -175,7 +237,9 @@ export async function getCollectorPortfolio(userId: string) {
           artworkTitle: tx.quotation.artwork.title,
           currency: tx.currency,
           amount: Number(share.amount),
+          amountDecimal: scaledCentsToDecimalString(shareCents),
           royaltyPercent: Number(share.royaltyPercent),
+          royaltyPercentDecimal: scaledCentsToDecimalString(percentCents),
           rateMechanism: share.rateMechanism,
           status: tx.settlementStatus,
           settlementTxHash: tx.settlementTxHash,
@@ -185,22 +249,26 @@ export async function getCollectorPortfolio(userId: string) {
     }
   }
 
-  const isSettledStatus = (status: string) =>
-    status === 'SETTLED' || status === 'SUCCEEDED'
+  let accumulatedRoyaltyCents = 0n
+  let pendingRoyaltyCents = 0n
+  const perArtworkCents = new Map<string, { settled: bigint; pending: bigint }>()
 
-  const accumulatedRoyalty = Number(
-    royaltyReceipts
-      .filter((r) => isSettledStatus(r.status))
-      .reduce((acc, r) => acc + r.amount, 0)
-      .toFixed(2)
-  )
+  for (const item of receiptCentsList) {
+    const current = perArtworkCents.get(item.artworkId) ?? { settled: 0n, pending: 0n }
+    if (item.settled) {
+      accumulatedRoyaltyCents += item.cents
+      current.settled += item.cents
+    } else {
+      pendingRoyaltyCents += item.cents
+      current.pending += item.cents
+    }
+    perArtworkCents.set(item.artworkId, current)
+  }
 
-  const pendingRoyaltyDistribution = Number(
-    royaltyReceipts
-      .filter((r) => !isSettledStatus(r.status))
-      .reduce((acc, r) => acc + r.amount, 0)
-      .toFixed(2)
-  )
+  const accumulatedRoyaltyDecimal = scaledCentsToDecimalString(accumulatedRoyaltyCents)
+  const pendingDistributionDecimal = scaledCentsToDecimalString(pendingRoyaltyCents)
+  const accumulatedRoyalty = Number(accumulatedRoyaltyDecimal)
+  const pendingRoyaltyDistribution = Number(pendingDistributionDecimal)
 
   const walletHistory = [
     ...buyerTransactions.map((tx) => ({
@@ -300,36 +368,61 @@ export async function getCollectorPortfolio(userId: string) {
 
   const recordArtworkIds = new Set(ownershipRecords.map((r) => r.artworkId))
   const entitledPositions = [
-    ...ownershipRecords.map((r) => ({
-      id: r.id,
-      artworkId: r.artworkId,
-      artworkTitle: r.artwork.title,
-      collectorPosition: r.collectorPosition,
-      collectorPositionLabel: formatCollectorPositionLabel(r.collectorPosition),
-      rateMechanism:
-        r.collectorPosition === 1
-          ? ('FIXED_RATE' as const)
-          : ('PROGRESSIVE_REDUCTION' as const),
-      royaltyPercent: Number(r.currentRoyaltyPercent),
-      reductionPercent: Number(r.reductionPercent),
-      acquiredAt: r.acquiredAt,
-      enrollmentStatus: 'Enrolled' as const,
-    })),
+    ...ownershipRecords.map((r) => {
+      const totals = perArtworkCents.get(r.artworkId) ?? { settled: 0n, pending: 0n }
+      const percentCents = decimalValueToScaledCents(r.currentRoyaltyPercent)
+      return {
+        id: r.id,
+        artworkId: r.artworkId,
+        artworkCode: deriveArtworkShortCode(r.artwork.title, r.collectorPosition),
+        artworkTitle: r.artwork.title,
+        artworkImageUrl: r.artwork.imageUrl,
+        artistName: r.artwork.artist?.name ?? null,
+        collectorPosition: r.collectorPosition,
+        collectorPositionLabel: formatCollectorPositionLabel(r.collectorPosition),
+        rateMechanism:
+          r.collectorPosition === 1
+            ? ('FIXED_RATE' as const)
+            : ('PROGRESSIVE_REDUCTION' as const),
+        royaltyModel:
+          r.collectorPosition === 1
+            ? ('FIXED_RATE' as const)
+            : ('DECAYING_SHARE' as const),
+        royaltyPercent: Number(r.currentRoyaltyPercent),
+        royaltyPercentDecimal: scaledCentsToDecimalString(percentCents),
+        reductionPercent: Number(r.reductionPercent),
+        settledRoyaltyDecimal: scaledCentsToDecimalString(totals.settled),
+        pendingRoyaltyDecimal: scaledCentsToDecimalString(totals.pending),
+        currency: 'XLM',
+        acquiredAt: r.acquiredAt,
+        enrollmentStatus: 'Enrolled' as const,
+      }
+    }),
     ...ownedArtworks
       .filter((art) => !recordArtworkIds.has(art.id))
       .map((art) => {
         const meta = collectorDisplayOrders.get(art.id)!
+        const totals = perArtworkCents.get(art.id) ?? { settled: 0n, pending: 0n }
+        const percentCents = decimalValueToScaledCents(meta.royaltyEntitlementPercent)
         return {
           id: `owned-${art.id}`,
           artworkId: art.id,
+          artworkCode: deriveArtworkShortCode(art.title, meta.collectorPosition),
           artworkTitle: art.title,
+          artworkImageUrl: art.imageUrl,
+          artistName: art.artist.name,
           collectorPosition: meta.collectorPosition,
           collectorPositionLabel: meta.collectorPositionLabel,
           rateMechanism:
             meta.collectorPosition === 1
               ? ('FIXED_RATE' as const)
               : ('PROGRESSIVE_REDUCTION' as const),
+          royaltyModel:
+            meta.collectorPosition === 1
+              ? ('FIXED_RATE' as const)
+              : ('DECAYING_SHARE' as const),
           royaltyPercent: meta.royaltyEntitlementPercent,
+          royaltyPercentDecimal: scaledCentsToDecimalString(percentCents),
           reductionPercent: Math.max(
             0,
             Number(
@@ -339,6 +432,9 @@ export async function getCollectorPortfolio(userId: string) {
               ).toFixed(2)
             )
           ),
+          settledRoyaltyDecimal: scaledCentsToDecimalString(totals.settled),
+          pendingRoyaltyDecimal: scaledCentsToDecimalString(totals.pending),
+          currency: 'XLM',
           acquiredAt: meta.acquisitionDate,
           enrollmentStatus: 'Enrolled' as const,
         }
@@ -384,6 +480,7 @@ export async function getCollectorPortfolio(userId: string) {
       }
     }),
     entitlementSummary: {
+      ownedCount: ownedArtworks.length,
       royaltyEligibility: isEnrolled,
       enrollmentStatus: isEnrolled ? ('Enrolled' as const) : ('Not Yet Enrolled' as const),
       royaltyWeight: primaryPosition
@@ -392,8 +489,11 @@ export async function getCollectorPortfolio(userId: string) {
           }`
         : 'Acquire First Provenance Artwork',
       accumulatedRoyalty,
+      accumulatedRoyaltyDecimal,
       pendingDistribution: pendingRoyaltyDistribution,
+      pendingDistributionDecimal,
       availableBalance: accumulatedRoyalty,
+      availableBalanceDecimal: accumulatedRoyaltyDecimal,
       currency: 'XLM',
       entitledPositions,
     },

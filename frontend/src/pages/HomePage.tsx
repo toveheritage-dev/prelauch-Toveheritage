@@ -262,7 +262,7 @@ export default function HomePage() {
   const heroTarget = featuredArtist ? `/artists/${featuredArtist.slug}` : '/artists'
 
   return (
-    <div ref={containerRef} className="bg-black text-white min-h-screen">
+    <div ref={containerRef} className="bg-[#0B0B0B] text-white min-h-screen">
       {/* Section 1: Hero — WELCOME / .BECOME THE FIRST COLLECTOR */}
       <section className="pt-20 sm:pt-40 md:pt-60 px-6 md:px-14 max-w-[1200px] mx-auto overflow-x-clip">
         <div className="max-w-[900px] mx-auto">
@@ -304,7 +304,7 @@ export default function HomePage() {
         </div>
 
         <div className="home-photo-2 ml-auto w-full md:w-[72%] lg:w-[68%] overflow-hidden">
-          <Link to="/information" className="block group">
+          <Link to="/" className="block group">
             <img
               src={monaAdministration}
               alt="Historical gallery officials receiving a recovered masterwork"
@@ -358,7 +358,7 @@ export default function HomePage() {
             <div
               key={artist.id}
               style={{ zIndex: idx + 1 }}
-              className="home-showcase-panel relative w-full min-h-[75vh] sm:min-h-[85vh] lg:h-screen flex items-center overflow-hidden group bg-black"
+              className="th-photo-scrim home-showcase-panel relative w-full min-h-[75vh] sm:min-h-[85vh] lg:h-screen flex items-center overflow-hidden group bg-[#0B0B0B]"
             >
               <img
                 src={resolveMediaUrl(artist.bannerUrl || artist.portraitUrl)}
@@ -374,13 +374,13 @@ export default function HomePage() {
                   to={`/artists/${artist.slug}`}
                   onMouseEnter={() => prefetchArtist(artist.slug)}
                   onFocus={() => prefetchArtist(artist.slug)}
-                  className="showcase-title inline-block text-3xl sm:text-4xl md:text-[46px] font-light tracking-[0.06em] uppercase text-white drop-shadow-md hover:opacity-85 transition-opacity duration-500"
+                  className="th-photo-keep showcase-title inline-block text-3xl sm:text-4xl md:text-[46px] font-light tracking-[0.06em] uppercase text-white drop-shadow-md hover:opacity-85 transition-opacity duration-500"
                 >
                   {artist.name}
                 </Link>
               </div>
 
-              <div className="showcase-cta absolute bottom-24 md:bottom-14 left-1/2 -translate-x-1/2 z-10">
+              <div className="th-photo-keep showcase-cta absolute bottom-24 md:bottom-14 left-1/2 -translate-x-1/2 z-10">
                 <EditorialLink
                   to={`/artists/${artist.slug}`}
                   onMouseEnter={() => prefetchArtist(artist.slug)}

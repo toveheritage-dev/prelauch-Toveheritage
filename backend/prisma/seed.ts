@@ -60,7 +60,7 @@ interface SeedArtworkSpec {
 
 const SEED_ACCOUNTS: SeedAccountSpec[] = [
   {
-    email: 'admin@toveheritage.com',
+    email: 'admin@toveheritage.org',
     password: 'ToveAdmin#2026',
     fullName: 'Tove Heritage Admin',
     role: 'BACKOFFICE',
@@ -68,7 +68,7 @@ const SEED_ACCOUNTS: SeedAccountSpec[] = [
     kycStatus: 'VERIFIED',
   },
   {
-    email: 'collector1@toveheritage.com',
+    email: 'collector1@toveheritage.org',
     password: 'Collector1#2026',
     fullName: 'Aria Mahendra',
     role: 'COLLECTOR',
@@ -79,7 +79,7 @@ const SEED_ACCOUNTS: SeedAccountSpec[] = [
     kycStatus: 'VERIFIED',
   },
   {
-    email: 'collector2@toveheritage.com',
+    email: 'collector2@toveheritage.org',
     password: 'Collector2#2026',
     fullName: 'Nadia Kusuma',
     role: 'COLLECTOR',
@@ -90,7 +90,7 @@ const SEED_ACCOUNTS: SeedAccountSpec[] = [
     kycStatus: 'VERIFIED',
   },
   {
-    email: 'collector3@toveheritage.com',
+    email: 'collector3@toveheritage.org',
     password: 'Collector3#2026',
     fullName: 'Damar Santoso',
     role: 'COLLECTOR',
@@ -136,6 +136,23 @@ const SEED_ARTISTS: SeedArtistSpec[] = [
     curatorPhotoUrl: '/assets/curator-roteer-hum.jpg',
     curatorQuote:
       'Kenji Watanabe strips gesture down to weight, texture, and enduring light—work built to live across generations of serious collections.',
+  },
+  {
+    slug: 'soraya-halim',
+    name: 'Soraya Halim',
+    discipline: 'Chiaroscuro Figuration & Mineral Pigment',
+    bio: 'Soraya Halim works between Jakarta and Amsterdam investigating velvet shadow, architectural drapery, and stillness through multi-layered oil and cold-wax surfaces.',
+    artistStatement:
+      'Every shadow holds an architecture of its own; when light touches raw mineral pigment, the painting keeps the quiet weight of time.',
+    portraitUrl: '/assets/artist-dark-pattinson.jpg',
+    bannerUrl: '/assets/art-lady-jane-grey.jpg',
+    contactInfo: 'Soraya Halim (1988–Present) · Jakarta, Indonesia',
+    whatsappLink: 'https://wa.me/628111000203',
+    contactNumber: '+628111000203',
+    curatorName: 'Roteer Hum',
+    curatorPhotoUrl: '/assets/curator-roteer-hum.jpg',
+    curatorQuote:
+      'Soraya Halim brings museum-grade theatrical poise to contemporary monochrome—balancing classical tonal weight with transparent long-term provenance.',
   },
 ]
 
@@ -189,7 +206,7 @@ const SEED_ARTWORKS: SeedArtworkSpec[] = [
     storyText:
       'Nocturne in Charcoal I explores veiled intimacy through chiaroscuro balance and hand-ground pigment layers.\n\nAcquired directly from the inaugural studio release by Aria Mahendra, the work carries verified First Collector royalty entitlement on Stellar Testnet.',
     ownerType: 'COLLECTOR',
-    ownerEmail: 'collector1@toveheritage.com',
+    ownerEmail: 'collector1@toveheritage.org',
     custodyStatus: 'WITH_COLLECTOR',
     currentLocation: 'Indonesia — Collector Custody',
     acquiredDaysAgo: 21,
@@ -218,7 +235,7 @@ const SEED_ARTWORKS: SeedArtworkSpec[] = [
     storyText:
       'Silent Horizon II layers swept charcoal lines beneath translucent acrylic tides across raw Belgian linen.\n\nStewarded in private custody by Nadia Kusuma, this piece remains cataloged inside Kenji Watanabe’s curatorial record with full ASK inquiry continuity.',
     ownerType: 'COLLECTOR',
-    ownerEmail: 'collector2@toveheritage.com',
+    ownerEmail: 'collector2@toveheritage.org',
     custodyStatus: 'WITH_COLLECTOR',
     currentLocation: 'Indonesia — Collector Custody',
     acquiredDaysAgo: 14,
@@ -247,12 +264,65 @@ const SEED_ARTWORKS: SeedArtworkSpec[] = [
     storyText:
       'Monolith Study III pairs matte mineral grounds with razor-edged tonal blocks inspired by monastic basalt chambers.\n\nHeld by verified patron Damar Santoso under a SEP-41 Digital Certificate issued through Tove Heritage Escrow.',
     ownerType: 'COLLECTOR',
-    ownerEmail: 'collector3@toveheritage.com',
+    ownerEmail: 'collector3@toveheritage.org',
     custodyStatus: 'WITH_COLLECTOR',
     currentLocation: 'Indonesia — Collector Custody',
     acquiredDaysAgo: 7,
     status: 'SOLD',
     certificateStatus: 'VERIFIED',
+  },
+  // Artist #3 (Soraya Halim) — Curated Studio Works
+  {
+    certificateId: '#COA-TH-2025-201',
+    tokenId: 'THART201',
+    artistSlug: 'soraya-halim',
+    artistName: 'Soraya Halim',
+    title: 'Nocturne of the Veiled Court',
+    medium: 'Oil & Charcoal Glaze on Belgian Linen',
+    year: 2025,
+    dimension: '165 × 125 cm',
+    uniqueness: '1 of 1 Original',
+    artMovement: 'Contemporary Chiaroscuro',
+    priceUsdc: 2950,
+    imageUrl: '/assets/art-lady-jane-grey.jpg',
+    detailImages: [
+      '/assets/art-arnolfini.jpg',
+      '/assets/art-son-of-man.jpg',
+      '/assets/art-of-living.jpg',
+    ],
+    storyText:
+      'Constructed from eleven successive lamp-black and warm umber glazes, Nocturne of the Veiled Court reinterprets classical court composition through suspended stillness.\n\nCataloged directly from Soraya Halim’s Jakarta studio archive with complete SEP-41 authentication readiness for primary collector stewardship.',
+    ownerType: 'ARTIST',
+    custodyStatus: 'WITH_ARTIST',
+    currentLocation: 'Soraya Halim Studio Archive · Jakarta',
+    status: 'AVAILABLE',
+    certificateStatus: 'PENDING_ISSUANCE',
+  },
+  {
+    certificateId: '#COA-TH-2026-202',
+    tokenId: 'THART202',
+    artistSlug: 'soraya-halim',
+    artistName: 'Soraya Halim',
+    title: 'Stillness in Obsidian Fold',
+    medium: 'Mineral Pigment & Cold Wax on Panel',
+    year: 2026,
+    dimension: '130 × 100 cm',
+    uniqueness: '1 of 1 Original',
+    artMovement: 'Architectural Monochrome',
+    priceUsdc: 2250,
+    imageUrl: '/assets/art-son-of-man.jpg',
+    detailImages: [
+      '/assets/art-dr-gachet.jpg',
+      '/assets/art-potato-eaters.jpg',
+      '/assets/art-pollock-drip.png',
+    ],
+    storyText:
+      'Stillness in Obsidian Fold pairs hand-burnished bone black pigment with beeswax impasto to preserve crisp contour planes under grazing gallery light.\n\nSigned verso by the artist and accompanied by primary curatorial inspection notes for inaugural placement on Tove Heritage.',
+    ownerType: 'ARTIST',
+    custodyStatus: 'WITH_ARTIST',
+    currentLocation: 'Soraya Halim Studio Archive · Jakarta',
+    status: 'AVAILABLE',
+    certificateStatus: 'PENDING_ISSUANCE',
   },
 ]
 
@@ -270,6 +340,20 @@ async function main() {
   >()
 
   for (const account of SEED_ACCOUNTS) {
+    const legacyEmail = account.email.replace(/@toveheritage\.org$/, '@toveheritage.com')
+    if (legacyEmail !== account.email) {
+      const [legacyUser, targetUser] = await Promise.all([
+        prisma.user.findUnique({ where: { email: legacyEmail }, select: { id: true } }),
+        prisma.user.findUnique({ where: { email: account.email }, select: { id: true } }),
+      ])
+      if (legacyUser && !targetUser) {
+        await prisma.user.update({
+          where: { id: legacyUser.id },
+          data: { email: account.email },
+        })
+      }
+    }
+
     const passwordHash = await bcrypt.hash(account.password, BCRYPT_SALT_ROUNDS)
     const user = await prisma.user.upsert({
       where: { email: account.email },

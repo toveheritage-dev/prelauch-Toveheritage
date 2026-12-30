@@ -423,11 +423,11 @@ export default function UsersManagementTab({
             role="dialog"
             aria-modal="true"
             aria-label="Collector Profile Detail"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+            className="th-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
             onClick={() => setSelectedUserDetail(null)}
           >
             <div
-              className="relative flex flex-col w-full max-w-xl max-h-[90dvh] border border-[#1F1F1F] bg-[#0A0A0A] rounded-2xl overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-xl max-h-[90dvh] border border-[#242424] bg-[#121212] rounded-2xl overflow-hidden shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-3 px-6 py-4 border-b border-[#181818]">
@@ -524,13 +524,13 @@ export default function UsersManagementTab({
             role="dialog"
             aria-modal="true"
             aria-label={`${revisionModalTarget.mode} KYC Review`}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+            className="th-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
             onClick={() => setRevisionModalTarget(null)}
           >
             <form
               onSubmit={(e) => void handleRevisionSubmit(e)}
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-xl max-h-[90dvh] border border-[#1F1F1F] bg-[#0A0A0A] rounded-2xl overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-xl max-h-[90dvh] border border-[#242424] bg-[#121212] rounded-2xl overflow-hidden shadow-2xl"
             >
               <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[#181818]">
                 <h4 className="text-sm font-medium text-white">

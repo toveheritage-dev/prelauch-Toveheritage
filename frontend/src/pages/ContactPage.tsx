@@ -24,7 +24,7 @@ export default function ContactPage() {
     : user?.role === 'BACKOFFICE'
       ? '/backoffice'
       : user?.kycStatus === 'VERIFIED'
-        ? '/dashboard'
+        ? '/myvault/galleries'
         : '/onboarding/kyc'
 
   const portalLabel = !isAuthenticated
@@ -36,7 +36,7 @@ export default function ContactPage() {
         : 'COMPLETE KYC'
 
   return (
-    <div className="bg-black text-white min-h-screen pt-16 md:pt-40 pb-28">
+    <div className="bg-[#0B0B0B] text-white min-h-screen pt-16 md:pt-40 pb-28">
       <div className="max-w-[1160px] mx-auto px-6 md:px-12 grid grid-cols-1 lg:grid-cols-12 gap-14 lg:gap-20 items-start">
         <div className="lg:col-span-5 space-y-8">
           <div>
@@ -52,7 +52,7 @@ export default function ContactPage() {
             </p>
           </div>
 
-          <div className="relative max-w-[300px] overflow-hidden group">
+          <div className="th-photo-scrim relative max-w-[300px] overflow-hidden group">
             <img
               src={darkPortrait}
               alt="Tove Heritage Collector Access"
@@ -61,7 +61,7 @@ export default function ContactPage() {
               fetchPriority="high"
               className="w-full aspect-square object-cover grayscale brightness-90"
             />
-            <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 via-black/45 to-transparent">
+            <div className="th-photo-keep absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 via-black/45 to-transparent">
               <Link
                 to={portalPath}
                 className="inline-block text-sm sm:text-base font-light tracking-[0.12em] uppercase text-white underline underline-offset-4 hover:opacity-80 transition-opacity"
@@ -71,7 +71,7 @@ export default function ContactPage() {
             </div>
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-[#222222] text-xs font-light text-[#A3A3A3]">
+          <div className="space-y-3 pt-2 border-t border-[#242424] text-xs font-light text-[#A3A3A3]">
             <div className="flex justify-between">
               <span className="text-[#666666] uppercase tracking-wider">Email</span>
               <span>concierge@toveheritage.org</span>
@@ -87,7 +87,7 @@ export default function ContactPage() {
           </div>
         </div>
 
-        <div className="lg:col-span-7 border border-[#222222] bg-[#060606] rounded-2xl p-6 sm:p-10">
+        <div className="lg:col-span-7 border border-[#242424] bg-[#121212] rounded-2xl p-6 sm:p-10">
           {!sent ? (
             <form onSubmit={handleSubmit} className="space-y-6">
               <div>
@@ -123,7 +123,7 @@ export default function ContactPage() {
                   <input
                     type="email"
                     required
-                    placeholder="collector@domain.com"
+                    placeholder="collector@toveheritage.org"
                     value={formState.email}
                     onChange={(e) =>
                       setFormState((s) => ({ ...s, email: e.target.value }))

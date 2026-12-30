@@ -354,7 +354,7 @@ export default function StellarPaymentModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.28, ease: MUSEUM_EASE }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+          className="th-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
           onClick={handleClose}
         >
           <motion.div
@@ -362,16 +362,16 @@ export default function StellarPaymentModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.99 }}
             transition={FAST_MUSEUM_TRANSITION}
-            className="relative flex flex-col w-full max-w-2xl max-h-[90dvh] bg-[#080808] border border-[#222222] rounded-2xl overflow-hidden text-white shadow-2xl"
+            className="relative flex flex-col w-full max-w-2xl max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="shrink-0 px-6 sm:px-8 pt-6 pb-4 border-b border-[#181818]">
+            <div className="shrink-0 px-6 sm:px-8 pt-6 pb-4 border-b border-[#242424]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[10px] uppercase tracking-[0.22em] text-[#737373]">
                   STELLAR TESTNET CHECKOUT · {quotation.quotationCode}
                 </p>
                 <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#262626] bg-black text-[10px] font-mono text-emerald-300">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#242424] bg-[#0B0B0B] text-[10px] font-mono text-emerald-300">
                     <Zap className="w-3 h-3" />
                     <span>Priority Fee p90: {prefetchedFeeStroops} stroops</span>
                   </span>
@@ -400,8 +400,8 @@ export default function StellarPaymentModal({
             >
 
             {/* Artwork Header */}
-            <div className="mt-5 border border-[#222222] bg-black p-4 flex items-center gap-4">
-              <div className="bg-white p-1.5 w-20 h-16 shrink-0 flex items-center justify-center">
+            <div className="mt-5 border border-[#242424] bg-[#0B0B0B] p-4 flex items-center gap-4">
+              <div className="th-art-mat bg-white p-1.5 w-20 h-16 shrink-0 flex items-center justify-center">
                 <img
                   src={resolveMediaUrl(quotation.artwork.imageUrl)}
                   alt={quotation.artwork.title}
@@ -429,7 +429,7 @@ export default function StellarPaymentModal({
                 liveGasOverrideXlm={liveGasEstimateXlm}
               />
               {quotation.additionalTerms && (
-                <p className="mt-2.5 text-[11px] text-[#888888] border border-[#1B1B1B] bg-black px-3.5 py-2.5">
+                <p className="mt-2.5 text-[11px] text-[#888888] border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5">
                   <span className="text-[#666666] uppercase tracking-wider text-[9px] mr-2">
                     TERMS:
                   </span>
@@ -547,7 +547,7 @@ export default function StellarPaymentModal({
                 )}
 
                 {!connected ? (
-                  <div className="border border-[#222222] bg-black p-5 flex items-center justify-between gap-4">
+                  <div className="border border-[#242424] bg-[#0B0B0B] p-5 flex items-center justify-between gap-4">
                     <div>
                       <p className="text-xs font-medium text-white">Freighter Wallet Required</p>
                       <p className="text-[11px] text-[#737373] mt-0.5">
@@ -566,7 +566,7 @@ export default function StellarPaymentModal({
                   </div>
                 ) : (
                   <>
-                    <div className="border border-[#222222] bg-black p-4 space-y-2 text-xs">
+                    <div className="border border-[#242424] bg-[#0B0B0B] p-4 space-y-2 text-xs">
                       <div className="flex justify-between items-center">
                         <span className="text-[#737373]">Connected Buyer Wallet</span>
                         <span className="font-mono text-white">

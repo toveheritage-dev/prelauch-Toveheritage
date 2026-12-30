@@ -29,15 +29,15 @@ export default function ProtectedRoute({
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     const fallbackRoute =
-      user.role === 'BACKOFFICE' ? '/backoffice' : '/dashboard'
+      user.role === 'BACKOFFICE' ? '/backoffice' : '/myvault/galleries'
     const fallbackLabel =
       user.role === 'BACKOFFICE'
         ? 'Go to Backoffice Admin'
         : 'Go to Dashboard'
 
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center px-6">
-        <div className="max-w-md w-full border border-[#222222] bg-[#060606] p-8 text-center space-y-5">
+      <div className="min-h-screen bg-[#0B0B0B] text-white flex items-center justify-center px-6">
+        <div className="max-w-md w-full border border-[#242424] bg-[#121212] p-8 text-center space-y-5">
           <p className="text-[10px] uppercase tracking-[0.22em] text-[#737373]">
             403 · ACCESS RESTRICTED
           </p>

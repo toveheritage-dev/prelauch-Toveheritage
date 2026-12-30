@@ -48,8 +48,8 @@ export default function WalletConnectButton({
     return (
       <div
         className={`inline-flex items-center gap-2 border ${
-          isWrongNetwork ? 'border-amber-600/80' : 'border-[#222222]'
-        } bg-[#080808] ${
+          isWrongNetwork ? 'border-amber-600/80' : 'border-[#242424]'
+        } bg-[#121212] ${
           compact ? 'px-3 py-1.5 text-[10px]' : 'px-3.5 py-2 text-[11px]'
         }`}
       >

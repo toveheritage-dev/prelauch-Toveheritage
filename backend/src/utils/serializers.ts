@@ -85,6 +85,23 @@ export function maskWalletAddress(stellarPublicKey?: string | null): string | nu
   return `${stellarPublicKey.slice(0, 5)}...${stellarPublicKey.slice(-4)}`
 }
 
+export function resolvePublicUsername(user?: {
+  username?: string | null
+  email?: string | null
+  memberCode?: string | null
+  fullName?: string | null
+} | null): string {
+  if (!user) return 'collector'
+  if (user.username?.trim()) return user.username.trim()
+  if (user.email?.includes('@')) return user.email.split('@')[0]
+  if (user.memberCode?.trim()) return user.memberCode.trim().toLowerCase()
+  const fallback = maskPersonName(user.fullName)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return fallback || 'collector'
+}
+
 export function buildPublicOwnerSummary(params: {
   currentOwnerType: ArtworkOwnerType
   artist: {
@@ -98,6 +115,9 @@ export function buildPublicOwnerSummary(params: {
   currentOwner?: {
     id: string
     fullName: string
+    username?: string | null
+    email?: string | null
+    memberCode?: string | null
     stellarPublicKey?: string | null
     whatsappLink?: string | null
   } | null
@@ -107,6 +127,8 @@ export function buildPublicOwnerSummary(params: {
       ownerType: 'COLLECTOR' as const,
       id: params.currentOwner.id,
       displayName: `Verified Collector (${maskPersonName(params.currentOwner.fullName)})`,
+      username: resolvePublicUsername(params.currentOwner),
+      walletAddress: params.currentOwner.stellarPublicKey ?? null,
       maskedWallet: maskWalletAddress(params.currentOwner.stellarPublicKey),
       hasContactChannel: Boolean(
         params.currentOwner.whatsappLink || params.artist.whatsappLink
@@ -118,10 +140,68 @@ export function buildPublicOwnerSummary(params: {
     ownerType: 'ARTIST' as const,
     id: params.artist.id,
     displayName: `${params.artist.name} (Original Artist / Gallery Desk)`,
+    username: params.artist.slug,
+    walletAddress: params.artist.stellarPublicKey ?? null,
     maskedWallet: maskWalletAddress(params.artist.stellarPublicKey),
     hasContactChannel: Boolean(
       params.artist.whatsappLink || params.artist.contactNumber
     ),
+  }
+}
+
+export function buildPublicPreviousOwnerSummary(params: {
+  currentOwnerType: ArtworkOwnerType
+  artist: {
+    id: string
+    name: string
+    slug: string
+    stellarPublicKey?: string | null
+  }
+  ownershipHistory?: Array<{
+    collectorPosition: number
+    owner: {
+      id: string
+      fullName: string
+      username?: string | null
+      email?: string | null
+      memberCode?: string | null
+      stellarPublicKey?: string | null
+    }
+  }>
+}) {
+  const history = [...(params.ownershipHistory ?? [])].sort(
+    (a, b) => a.collectorPosition - b.collectorPosition
+  )
+
+  if (params.currentOwnerType === 'COLLECTOR') {
+    if (history.length >= 2) {
+      const prev = history[history.length - 2].owner
+      return {
+        ownerType: 'COLLECTOR' as const,
+        id: prev.id,
+        displayName: `Verified Collector (${maskPersonName(prev.fullName)})`,
+        username: resolvePublicUsername(prev),
+        walletAddress: prev.stellarPublicKey ?? null,
+        maskedWallet: maskWalletAddress(prev.stellarPublicKey),
+      }
+    }
+    return {
+      ownerType: 'ARTIST' as const,
+      id: params.artist.id,
+      displayName: params.artist.name,
+      username: params.artist.slug,
+      walletAddress: params.artist.stellarPublicKey ?? null,
+      maskedWallet: maskWalletAddress(params.artist.stellarPublicKey),
+    }
+  }
+
+  return {
+    ownerType: 'ARTIST' as const,
+    id: params.artist.id,
+    displayName: params.artist.name,
+    username: params.artist.slug,
+    walletAddress: params.artist.stellarPublicKey ?? null,
+    maskedWallet: maskWalletAddress(params.artist.stellarPublicKey),
   }
 }
 

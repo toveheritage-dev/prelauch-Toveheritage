@@ -46,6 +46,9 @@ export async function getArtistByIdOrSlug(idOrSlug: string) {
             select: {
               id: true,
               fullName: true,
+              username: true,
+              email: true,
+              memberCode: true,
               stellarPublicKey: true,
               whatsappLink: true,
             },

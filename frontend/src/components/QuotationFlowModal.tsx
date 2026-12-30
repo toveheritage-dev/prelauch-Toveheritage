@@ -214,7 +214,7 @@ export default function QuotationFlowModal({
   const [shippingFee, setShippingFee] = useState('')
   const [shippingFeeRecipient, setShippingFeeRecipient] =
     useState<ShippingFeeRecipient>('SELLER')
-  const [currency, setCurrency] = useState<'XLM' | 'USDC'>('XLM')
+  const [currency, setCurrency] = useState<'XLM' | 'USDC'>('USDC')
   const [expirationDate, setExpirationDate] = useState(() => defaultFutureDateInput(14))
   const [additionalTerms, setAdditionalTerms] = useState(
     'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
@@ -288,7 +288,7 @@ export default function QuotationFlowModal({
     const shipVal = Number(draft.shippingFee ?? 0)
     setShippingFee(shipVal > 0 ? String(shipVal) : '')
     setShippingFeeRecipient(draft.shippingFeeRecipient ?? 'SELLER')
-    setCurrency(draft.currency === 'USDC' ? 'USDC' : 'XLM')
+    setCurrency(draft.currency === 'XLM' ? 'XLM' : 'USDC')
     setExpirationDate(toDateInputValue(draft.expirationDate))
     setAdditionalTerms(draft.additionalTerms ?? DEFAULT_ADDITIONAL_TERMS)
     setStep(1)
@@ -328,7 +328,7 @@ export default function QuotationFlowModal({
         setAgreedPrice('')
         setShippingFee('')
         setShippingFeeRecipient('SELLER')
-        setCurrency('XLM')
+        setCurrency('USDC')
         setExpirationDate(defaultFutureDateInput(14))
         setAdditionalTerms(DEFAULT_ADDITIONAL_TERMS)
         setStep(1)
@@ -891,7 +891,7 @@ export default function QuotationFlowModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.22, ease: MUSEUM_EASE }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+          className="th-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
           onClick={handleSafeClose}
         >
           <motion.div
@@ -900,7 +900,7 @@ export default function QuotationFlowModal({
             exit={{ opacity: 0, y: 8, scale: 0.99 }}
             transition={FAST_MUSEUM_TRANSITION}
             onClick={(e) => e.stopPropagation()}
-            className="relative flex flex-col lg:flex-row w-[95vw] lg:w-full max-w-5xl max-h-[92dvh] lg:max-h-[90dvh] lg:h-[min(860px,90dvh)] bg-black border border-[#222222] rounded-2xl overflow-hidden shadow-2xl my-auto"
+            className="relative flex flex-col lg:flex-row w-[95vw] lg:w-full max-w-5xl max-h-[92dvh] lg:max-h-[90dvh] lg:h-[min(860px,90dvh)] bg-[#0B0B0B] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl my-auto"
           >
             <div
               data-lenis-prevent
@@ -909,7 +909,7 @@ export default function QuotationFlowModal({
               {/* LEFT COLUMN (~35%): FIXED ARTWORK PANEL */}
               <aside
                 data-lenis-prevent
-                className="lg:w-[35%] lg:shrink-0 bg-[#050505] border-b lg:border-b-0 lg:border-r border-[#222222] p-5 sm:p-7 flex flex-col justify-between gap-4 sm:gap-6 lg:overflow-y-auto lg:overscroll-contain"
+                className="lg:w-[35%] lg:shrink-0 bg-[#0B0B0B] border-b lg:border-b-0 lg:border-r border-[#242424] p-5 sm:p-7 flex flex-col justify-between gap-4 sm:gap-6 lg:overflow-y-auto lg:overscroll-contain"
               >
               <div className="space-y-4 sm:space-y-6">
                 <div className="flex items-center justify-between">
@@ -940,7 +940,7 @@ export default function QuotationFlowModal({
                 </div>
 
                 {/* White Gallery Matting Frame */}
-                <div className="bg-white p-4 sm:p-5 flex items-center justify-center aspect-[4/3] shadow-inner">
+                <div className="th-art-mat bg-white p-4 sm:p-5 flex items-center justify-center aspect-[4/3] shadow-inner">
                   {displayedArtwork?.imageUrl ? (
                     <img
                       src={resolveMediaUrl(displayedArtwork.imageUrl)}
@@ -994,9 +994,9 @@ export default function QuotationFlowModal({
             </aside>
 
             {/* RIGHT COLUMN (~65%): INTERACTIVE 4-STEP PANEL */}
-            <section className="lg:flex-1 lg:min-h-0 bg-[#0A0A0A] flex flex-col lg:overflow-hidden">
+            <section className="lg:flex-1 lg:min-h-0 bg-[#121212] flex flex-col lg:overflow-hidden">
               {/* Top Horizontal Progress Stepper + Close Button */}
-              <div className="shrink-0 flex items-start justify-between gap-2 sm:gap-4 px-5 sm:px-8 pt-5 sm:pt-7 pb-5 border-b border-[#1E1E1E]">
+              <div className="shrink-0 flex items-start justify-between gap-2 sm:gap-4 px-5 sm:px-8 pt-5 sm:pt-7 pb-5 border-b border-[#242424]">
                 <nav aria-label="Quotation flow steps" className="flex-1 flex items-center min-w-0">
                   {STEP_LABELS.map((item, idx) => {
                     const isCompleted = step > item.step || (item.step === 4 && step === 4)
@@ -1024,7 +1024,7 @@ export default function QuotationFlowModal({
                                 ? 'bg-white text-black border-white font-semibold'
                                 : isCompleted
                                   ? 'bg-[#10B981]/20 text-[#10B981] border-[#10B981]'
-                                  : 'bg-black text-[#666666] border-[#2A2A2A]'
+                                  : 'bg-[#0B0B0B] text-[#666666] border-[#323232]'
                             }`}
                           >
                             {isCompleted && !isCurrent ? (
@@ -1115,7 +1115,7 @@ export default function QuotationFlowModal({
                           setSelectedBuyer(null)
                           setBuyerSearchQuery('')
                         }}
-                        className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
+                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
                       >
                         {selectableArtworks.map((w) => (
                           <option key={w.id} value={w.id}>
@@ -1143,7 +1143,7 @@ export default function QuotationFlowModal({
                           setBuyerDropdownOpen(true)
                         }}
                         placeholder="Search Buyer by name, username, or email"
-                        className="w-full bg-black border border-[#222222] rounded-lg pl-10 pr-28 py-3 text-xs text-white focus:outline-none focus:border-white"
+                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg pl-10 pr-28 py-3 text-xs text-white focus:outline-none focus:border-white"
                       />
                       {selectedBuyer && (
                         <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-[10px] text-[#10B981]">
@@ -1208,7 +1208,7 @@ export default function QuotationFlowModal({
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
                         Agreed Purchase Price
                       </label>
-                      <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
+                      <div className="flex items-stretch bg-[#0B0B0B] border border-[#242424] rounded-lg overflow-hidden focus-within:border-white">
                         <input
                           type="number"
                           step="0.01"
@@ -1218,8 +1218,8 @@ export default function QuotationFlowModal({
                           placeholder="0.00"
                           className="flex-1 min-w-0 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
                         />
-                        <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B] shrink-0">
-                          {(['XLM', 'USDC'] as const).map((unit) => (
+                        <div className="flex items-center border-l border-[#242424] bg-[#161616] shrink-0">
+                          {(['USDC', 'XLM'] as const).map((unit) => (
                             <button
                               key={unit}
                               type="button"
@@ -1246,7 +1246,7 @@ export default function QuotationFlowModal({
                         required
                         value={expirationDate}
                         onChange={(e) => setExpirationDate(e.target.value)}
-                        className="w-full bg-black border border-[#222222] rounded-lg px-3 py-3 text-xs font-mono text-white focus:outline-none focus:border-white"
+                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-3 text-xs font-mono text-white focus:outline-none focus:border-white"
                       />
                     </div>
                   </div>
@@ -1261,7 +1261,7 @@ export default function QuotationFlowModal({
                         Excluded from Royalty &amp; Platform Fee %
                       </span>
                     </div>
-                    <div className="flex items-stretch bg-black border border-[#222222] rounded-lg overflow-hidden focus-within:border-white">
+                    <div className="flex items-stretch bg-[#0B0B0B] border border-[#242424] rounded-lg overflow-hidden focus-within:border-white">
                       <input
                         type="number"
                         step="0.01"
@@ -1271,8 +1271,8 @@ export default function QuotationFlowModal({
                         placeholder="0.00"
                         className="flex-1 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
                       />
-                      <div className="flex items-center border-l border-[#222222] bg-[#0B0B0B]">
-                        {(['XLM', 'USDC'] as const).map((unit) => (
+                      <div className="flex items-center border-l border-[#242424] bg-[#161616]">
+                        {(['USDC', 'XLM'] as const).map((unit) => (
                           <button
                             key={unit}
                             type="button"
@@ -1311,8 +1311,8 @@ export default function QuotationFlowModal({
                             onClick={() => setShippingFeeRecipient(opt.value)}
                             className={`text-left border rounded-lg px-3 py-2 transition-colors cursor-pointer ${
                               shippingFeeRecipient === opt.value
-                                ? 'border-white bg-[#141414]'
-                                : 'border-[#222222] bg-black hover:border-[#444444]'
+                                ? 'border-white bg-[#161616]'
+                                : 'border-[#242424] bg-[#0B0B0B] hover:border-[#444444]'
                             }`}
                           >
                             <span className="block text-[11px] text-white font-medium">
@@ -1329,7 +1329,7 @@ export default function QuotationFlowModal({
 
                   {/* Live Read-Only Auto-Calculated Preview Bar (Soroban) */}
                   {(loadingPreview || liveBreakdownPreview) && (
-                    <div className="border border-[#222222] bg-[#060606] rounded-xl p-4 space-y-2.5 text-xs">
+                    <div className="border border-[#242424] bg-[#161616] rounded-xl p-4 space-y-2.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-[#A3A3A3]">
                           <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
@@ -1344,7 +1344,7 @@ export default function QuotationFlowModal({
                       {liveBreakdownPreview && (
                         <>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-[11px] font-mono">
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 1. Artwork Price
                               </span>
@@ -1352,7 +1352,7 @@ export default function QuotationFlowModal({
                                 {formatUsdc(liveBreakdownPreview.artworkPrice)} {currency}
                               </span>
                             </div>
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 2. Shipment Fee (
                                 {liveBreakdownPreview.shippingFeeRecipient === 'PLATFORM'
@@ -1364,7 +1364,7 @@ export default function QuotationFlowModal({
                                 {formatUsdc(liveBreakdownPreview.shippingFee)} {currency}
                               </span>
                             </div>
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 3. Artist Royalty ({liveBreakdownPreview.artistRoyaltyPercent.toFixed(1)}%)
                               </span>
@@ -1372,7 +1372,7 @@ export default function QuotationFlowModal({
                                 {formatUsdc(liveBreakdownPreview.artistRoyaltyAmount)} {currency}
                               </span>
                             </div>
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 4. Collector Royalty ({liveBreakdownPreview.collectorRoyaltyPercent.toFixed(2)}%)
                               </span>
@@ -1380,7 +1380,7 @@ export default function QuotationFlowModal({
                                 {formatUsdc(liveBreakdownPreview.totalCollectorRoyalties)} {currency}
                               </span>
                             </div>
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 5. Platform Fee ({liveBreakdownPreview.platformFeePercent.toFixed(0)}%)
                               </span>
@@ -1388,7 +1388,7 @@ export default function QuotationFlowModal({
                                 {formatUsdc(liveBreakdownPreview.platformFee)} {currency}
                               </span>
                             </div>
-                            <div className="bg-black border border-[#1B1B1B] rounded-lg p-2.5">
+                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
                               <span className="block text-[9px] font-sans uppercase text-[#737373]">
                                 6. Gas Fee (Live)
                               </span>
@@ -1397,7 +1397,7 @@ export default function QuotationFlowModal({
                               </span>
                             </div>
                           </div>
-                          <div className="bg-black border border-[#10B981]/50 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono">
+                          <div className="bg-[#0B0B0B] border border-[#10B981]/50 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono">
                             <span className="text-[10px] font-sans uppercase tracking-[0.16em] text-[#10B981]">
                               Total Payment (Excl. Shipping from Royalties)
                             </span>
@@ -1419,7 +1419,7 @@ export default function QuotationFlowModal({
                       rows={2}
                       value={additionalTerms}
                       onChange={(e) => setAdditionalTerms(e.target.value)}
-                      className="w-full bg-black border border-[#222222] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white resize-none"
+                      className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white resize-none"
                     />
                   </div>
 
@@ -1609,7 +1609,7 @@ export default function QuotationFlowModal({
                           <button
                             type="button"
                             onClick={() => setStep(3)}
-                            className="flex-1 rounded-full border border-[#333333] bg-black text-white py-3 px-5 text-xs hover:border-white transition-colors cursor-pointer"
+                            className="flex-1 rounded-full border border-[#323232] bg-[#0B0B0B] text-white py-3 px-5 text-xs hover:border-white transition-colors cursor-pointer"
                           >
                             Proceed to Payment Status →
                           </button>
@@ -1712,7 +1712,7 @@ export default function QuotationFlowModal({
                           {activeQuotation.status === 'ACCEPTED' && (
                             <>
                               {!connected ? (
-                                <div className="border border-[#222222] bg-black rounded-xl p-4 space-y-3">
+                                <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-4 space-y-3">
                                   <p className="text-[#CCCCCC] leading-relaxed">
                                     Connect Freighter on Stellar Testnet to authorize Digital Certificate &amp; pay{' '}
                                     <span className="text-white font-mono">
@@ -1733,7 +1733,7 @@ export default function QuotationFlowModal({
                                 </div>
                               ) : (
                                 <>
-                                  <div className="border border-[#222222] bg-black rounded-xl p-3.5 space-y-2 text-[11px]">
+                                  <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-3.5 space-y-2 text-[11px]">
                                     <div className="flex justify-between">
                                       <span className="text-[#737373]">Buyer Wallet</span>
                                       <span className="font-mono text-white">
@@ -1781,7 +1781,7 @@ export default function QuotationFlowModal({
                                   )}
 
                                   {/* Authorize Trustline */}
-                                  <div className="border border-[#222222] bg-black rounded-xl p-3.5 flex items-center justify-between gap-2">
+                                  <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-3.5 flex items-center justify-between gap-2">
                                     <div>
                                       <p className="text-[10px] uppercase tracking-wider text-[#737373]">
                                         SEP-41 Certificate Asset
@@ -1846,7 +1846,7 @@ export default function QuotationFlowModal({
                         </div>
                       ) : (
                         <div className="space-y-4 text-xs">
-                          <div className="border border-[#222222] bg-black rounded-xl p-4 space-y-2">
+                          <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-4 space-y-2">
                             <p className="text-[#CCCCCC] leading-relaxed">
                               Awaiting Stellar Testnet payment from{' '}
                               <span className="text-white font-medium">

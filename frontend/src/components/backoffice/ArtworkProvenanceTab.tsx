@@ -253,7 +253,7 @@ export default function ArtworkProvenanceTab({
                     {/* Artwork Thumbnail (gallery-matted white frame) + Title + Artist */}
                     <td className="py-4 px-5">
                       <div className="flex items-center gap-3.5">
-                        <div className="w-12 h-14 bg-white p-1 border border-[#262626] shrink-0 overflow-hidden">
+                        <div className="th-art-mat w-12 h-14 bg-white p-1 border border-[#242424] shrink-0 overflow-hidden">
                           <img
                             src={resolveMediaUrl(item.imageUrl)}
                             alt={item.title}
@@ -380,11 +380,11 @@ export default function ArtworkProvenanceTab({
             role="dialog"
             aria-modal="true"
             aria-label="Update Physical Position & Custody"
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden overscroll-none"
+            className="th-modal-backdrop fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden overscroll-none"
             onClick={() => !savingPosition && setEditingArtworkId(null)}
           >
             <div
-              className="relative flex flex-col w-full max-w-md max-h-[90dvh] bg-[#0A0A0A] border border-[#1F1F1F] rounded-2xl overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-md max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[#1A1A1A] px-6 py-4">
@@ -477,11 +477,11 @@ export default function ArtworkProvenanceTab({
             role="dialog"
             aria-modal="true"
             aria-label="Artwork Provenance Chain"
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end overflow-hidden overscroll-none"
+            className="th-modal-backdrop fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end overflow-hidden overscroll-none"
             onClick={() => setSelectedArtworkId(null)}
           >
             <aside
-              className="relative flex flex-col w-full max-w-lg h-[100dvh] bg-[#0A0A0A] border-l border-[#1F1F1F] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-lg h-[100dvh] bg-[#121212] border-l border-[#242424] overflow-hidden shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[#1A1A1A] px-6 py-4">
@@ -512,8 +512,8 @@ export default function ArtworkProvenanceTab({
               >
 
             {/* Framed Work Overview Card */}
-            <div className="bg-black border border-[#1F1F1F] rounded-xl p-4 flex items-start gap-4">
-              <div className="w-20 h-24 bg-white p-1.5 border border-[#262626] shrink-0 overflow-hidden">
+            <div className="bg-[#0B0B0B] border border-[#242424] rounded-xl p-4 flex items-start gap-4">
+              <div className="th-art-mat w-20 h-24 bg-white p-1.5 border border-[#242424] shrink-0 overflow-hidden">
                 <img
                   src={resolveMediaUrl(selectedArtwork.imageUrl)}
                   alt={selectedArtwork.title}

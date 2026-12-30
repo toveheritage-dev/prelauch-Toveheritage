@@ -253,7 +253,7 @@ export default function CertificateModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.4, ease: MUSEUM_EASE }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+          className="th-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
           onClick={onClose}
         >
           <motion.div
@@ -261,10 +261,10 @@ export default function CertificateModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.985 }}
             transition={FAST_MUSEUM_TRANSITION}
-            className="relative flex flex-col w-full max-w-2xl max-h-[90dvh] bg-[#070707] border border-[#222222] rounded-2xl overflow-hidden text-white shadow-2xl"
+            className="relative flex flex-col w-full max-w-2xl max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="shrink-0 flex items-center justify-between flex-wrap gap-3 px-6 sm:px-9 pt-6 sm:pt-8 pb-4 border-b border-[#181818]">
+            <div className="shrink-0 flex items-center justify-between flex-wrap gap-3 px-6 sm:px-9 pt-6 sm:pt-8 pb-4 border-b border-[#242424]">
               <div className="flex items-center gap-3 min-w-0">
                 <Award className="w-5 h-5 text-white stroke-[1.5] shrink-0" />
                 <p className="text-[10px] uppercase tracking-[0.22em] text-[#888888] truncate">
@@ -297,8 +297,8 @@ export default function CertificateModal({
               data-lenis-prevent
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 sm:px-9 py-6"
             >
-              <div className="border border-[#222222] bg-black p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-6">
-                <div className="bg-white p-2.5 w-32 h-32 shrink-0 flex items-center justify-center">
+              <div className="border border-[#242424] bg-[#0B0B0B] p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-6">
+                <div className="th-art-mat bg-white p-2.5 w-32 h-32 shrink-0 flex items-center justify-center">
                   <img
                     src={resolveMediaUrl(imageUrl)}
                     alt={artworkTitle}
@@ -354,7 +354,7 @@ export default function CertificateModal({
               </dl>
             </div>
 
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 sm:px-9 py-4 border-t border-[#181818] bg-[#070707]">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 sm:px-9 py-4 border-t border-[#242424] bg-[#121212]">
               <div className="flex flex-wrap items-center gap-2.5">
                 {txExplorerUrl ? (
                   <a

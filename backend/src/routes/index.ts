@@ -6,6 +6,7 @@ import artworkRoutes from './artwork.routes'
 import quotationRoutes from './quotation.routes'
 import portfolioRoutes from './portfolio.routes'
 import collectorRoutes from './collector.routes'
+import profileRoutes from './profile.routes'
 import backofficeRoutes from './backoffice.routes'
 import transactionRoutes from './transaction.routes'
 import auditRoutes from './audit.routes'
@@ -60,6 +61,7 @@ router.use('/artworks', artworkRoutes)
 router.use('/quotations', quotationRateLimiter, quotationRoutes)
 router.use('/portfolio', portfolioRoutes)
 router.use('/dashboard', portfolioRoutes)
+router.use('/profile', profileRoutes)
 router.use('/collector', collectorRoutes)
 router.use('/backoffice', backofficeRoutes)
 router.use('/transactions', transactionRateLimiter, transactionRoutes)

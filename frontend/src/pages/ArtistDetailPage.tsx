@@ -13,6 +13,43 @@ import { resolveMediaUrl } from '../utils/media'
 import { gsap, useGSAP } from '../utils/motion'
 import EditorialLink from '../components/EditorialLink'
 
+const ARTIST_PROFILE_FALLBACKS: Record<
+  string,
+  { birthYear: string; location: string }
+> = {
+  'kenji-watanabe': { birthYear: '1990', location: 'Tokyo, Japan' },
+  'rei-romero': { birthYear: '1988', location: 'Madrid, Spain' },
+  'soraya-halim': { birthYear: '1988', location: 'Jakarta, Indonesia' },
+}
+
+function formatArtistBioMetadata(artist: ApiArtist): string {
+  const rawContact = artist.contactInfo?.trim() || ''
+  if (rawContact && /\(\d{4}\s*[–-]\s*Present\)/i.test(rawContact)) {
+    return rawContact
+  }
+
+  const preset = ARTIST_PROFILE_FALLBACKS[artist.slug]
+  if (preset) {
+    return `${artist.name} (${preset.birthYear}–Present) · ${preset.location}`
+  }
+
+  const yearMatch = rawContact.match(/\b(19\d{2}|20\d{2})\b/)
+  const birthYear = yearMatch ? yearMatch[1] : 'Contemporary'
+  const cleanSegments = rawContact
+    .split('·')
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        Boolean(s) &&
+        !/curatorial desk|represented studio|ship.?s cabin/i.test(s)
+    )
+  const location = cleanSegments[cleanSegments.length - 1] || 'Tove Heritage Studio'
+
+  return birthYear === 'Contemporary'
+    ? `${artist.name} · ${location}`
+    : `${artist.name} (${birthYear}–Present) · ${location}`
+}
+
 export default function ArtistDetailPage() {
   const { slug } = useParams<{ slug: string }>()
   const navigate = useNavigate()
@@ -135,7 +172,7 @@ export default function ArtistDetailPage() {
 
   if (errorMsg && !artist) {
     return (
-      <div className="bg-black text-white min-h-screen pt-32 px-6 text-center">
+      <div className="bg-[#0B0B0B] text-white min-h-screen pt-32 px-6 text-center">
         <p className="text-sm text-red-300">{errorMsg}</p>
         <button
           type="button"
@@ -149,23 +186,23 @@ export default function ArtistDetailPage() {
   }
 
   return (
-    <div ref={containerRef} className="bg-black text-white min-h-screen pt-16 md:pt-28 pb-32 md:pb-28">
-      <div className="max-w-[1260px] mx-auto px-6 md:px-12">
-        <button
-          type="button"
-          onClick={() => navigate('/artists')}
-          className="inline-flex items-center justify-center w-8 h-8 -ml-2 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
-          aria-label="Back to Artists"
-        >
-          <ChevronLeft className="w-5 h-5 stroke-[1.5]" />
-        </button>
+    <div ref={containerRef} className="bg-[#0B0B0B] text-white min-h-screen">
+      {artist && (
+        <>
+          {/* Section 1: Artist Portrait & Biography — 1 Screen Full (min-h-[100dvh]) */}
+          <section className="min-h-[100dvh] flex flex-col justify-center pt-24 sm:pt-28 pb-14 max-w-[1260px] w-full mx-auto px-6 md:px-12">
+            <button
+              type="button"
+              onClick={() => navigate('/artists')}
+              className="self-start inline-flex items-center justify-center w-8 h-8 -ml-2 mb-6 md:mb-10 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
+              aria-label="Back to Artists"
+            >
+              <ChevronLeft className="w-5 h-5 stroke-[1.5]" />
+            </button>
 
-        {artist && (
-          <>
-            {/* Section 1: Artist Portrait & Biography (Canva 9.png) */}
-            <section className="mt-8 md:mt-14 grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-16 items-center">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-16 items-center">
               <div className="md:col-span-5">
-                <div className="bg-white p-5 sm:p-6 md:p-7 aspect-[3/4.2] max-w-[380px] mx-auto w-full shadow-2xl group overflow-hidden">
+                <div className="th-art-mat bg-white p-5 sm:p-6 md:p-7 aspect-[3/4.2] max-w-[380px] mx-auto w-full shadow-2xl group overflow-hidden">
                   <div className="w-full h-full overflow-hidden">
                     <img
                       src={resolveMediaUrl(artist.portraitUrl)}
@@ -183,7 +220,7 @@ export default function ArtistDetailPage() {
                 <h1 className="text-3xl sm:text-4xl md:text-[44px] font-light tracking-[0.06em] uppercase text-white text-center mb-8 md:mb-12">
                   {artist.name}
                 </h1>
-                <p className="text-sm sm:text-base md:text-[16px] leading-[1.85] font-light text-[#D4D4D4]">
+                <p className="text-base sm:text-lg md:text-[20px] leading-[1.7] font-light text-[#D4D4D4]">
                   {artist.bio}
                 </p>
                 {artist.artistStatement && (
@@ -191,54 +228,53 @@ export default function ArtistDetailPage() {
                     “{artist.artistStatement}”
                   </blockquote>
                 )}
-                {artist.contactInfo && (
-                  <p className="mt-5 text-[11px] uppercase tracking-[0.16em] text-[#737373]">
-                    {artist.contactInfo}
-                  </p>
-                )}
+                <p className="mt-5 text-xs tracking-[0.06em] text-[#9A9A9A]">
+                  {formatArtistBioMetadata(artist)}
+                </p>
               </div>
-            </section>
+            </div>
+          </section>
 
-            {/* Section 2: OUR CURATOR (Canva 10.png) */}
-            <section className="mt-28 md:mt-40">
-              <h2 className="text-xl sm:text-2xl md:text-[26px] font-light tracking-[0.08em] uppercase text-white mb-8 md:mb-10">
-                OUR CURATOR
-              </h2>
+          {/* Section 2: The Curator — 1 Screen Full (min-h-[100dvh]) */}
+          <section className="min-h-[100dvh] flex flex-col justify-center py-20 max-w-[1260px] w-full mx-auto px-6 md:px-12">
+            <h2 className="text-xl sm:text-2xl md:text-[26px] font-light tracking-[0.06em] text-white mb-8 md:mb-10">
+              The Curator
+            </h2>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12 items-start">
-                <div className="md:col-span-4 overflow-hidden">
-                  <img
-                    src={resolveMediaUrl(artist.curatorPhotoUrl)}
-                    alt={artist.curatorName}
-                    loading="eager"
-                    decoding="async"
-                    className="w-full max-w-[360px] aspect-[4/5] object-cover grayscale"
-                  />
-                </div>
-
-                <div className="md:col-span-8 md:pt-2">
-                  <blockquote className="text-base sm:text-lg md:text-[20px] leading-[1.7] font-light text-[#E5E5E5]">
-                    “{artist.curatorQuote}”
-                  </blockquote>
-                  <p className="mt-6 text-base md:text-[18px] font-light text-[#E5E5E5]">
-                    - {artist.curatorName}
-                  </p>
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12 items-start">
+              <div className="md:col-span-4 overflow-hidden">
+                <img
+                  src={resolveMediaUrl(artist.curatorPhotoUrl)}
+                  alt={artist.curatorName}
+                  loading="eager"
+                  decoding="async"
+                  className="w-full max-w-[360px] aspect-[4/5] object-cover grayscale"
+                />
               </div>
-            </section>
 
-            {/* Section 3: Zig-Zag Artworks Catalog with Parallax & Instant Hover Prefetch (Canva 11.png) */}
-            <section className="mt-28 md:mt-40">
+              <div className="md:col-span-8 md:pt-2">
+                <blockquote className="text-base sm:text-lg md:text-[20px] leading-[1.7] font-light text-[#E5E5E5]">
+                  “{artist.curatorQuote}”
+                </blockquote>
+                <p className="mt-6 text-base md:text-[18px] font-light text-[#E5E5E5]">
+                  - {artist.curatorName}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: Zig-Zag Artworks Catalog — minimum 1 Screen Full (min-h-[100dvh]) */}
+          <section className="min-h-[100dvh] flex flex-col justify-center pt-20 pb-20 md:pb-24 max-w-[1260px] w-full mx-auto px-6 md:px-12">
               <div className="mb-14 md:mb-16 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="relative w-full max-w-[260px]">
+                <div className="relative w-full max-w-[280px]">
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search...."
-                    className="w-full bg-black border border-[#222222] rounded-md pl-3.5 pr-9 py-2 text-xs text-white placeholder-[#737373] focus:outline-none focus:border-white transition-colors"
+                    placeholder="Search..."
+                    className="w-full bg-[#121212] border border-[#525252] rounded-md pl-3.5 pr-9 py-2.5 text-xs text-white placeholder-[#B8B8B8] focus:outline-none focus:border-white focus:bg-[#161616] transition-colors"
                   />
-                  <Search className="w-3.5 h-3.5 text-[#A3A3A3] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[#E5E5E5] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
 
                 <span className="text-[11px] uppercase tracking-[0.16em] text-[#737373]">
@@ -281,9 +317,9 @@ export default function ArtistDetailPage() {
                             to={`/artworks/${work.id}`}
                             onMouseEnter={() => prefetchArtwork(work.id)}
                             onFocus={() => prefetchArtwork(work.id)}
-                            className="block bg-white p-5 sm:p-7 md:p-8 group shadow-2xl"
+                            className="th-art-mat block bg-white p-5 sm:p-7 md:p-8 group shadow-2xl"
                           >
-                            <div className="overflow-hidden bg-[#111111]">
+                            <div className="overflow-hidden bg-[#121212]">
                               <img
                                 src={resolveMediaUrl(work.imageUrl)}
                                 alt={work.title}
@@ -305,37 +341,18 @@ export default function ArtistDetailPage() {
                           <h3 className="text-base sm:text-lg md:text-[19px] font-semibold tracking-[0.04em] uppercase text-white">
                             {work.title}
                           </h3>
-                          <p className="text-xs sm:text-sm font-light tracking-[0.04em] uppercase text-[#CCCCCC] mt-3">
-                            {work.medium}
+                          <p className="text-xs sm:text-sm font-normal tracking-[0.06em] uppercase text-[#E0E0E0] mt-2">
+                            {artist.name}
                           </p>
                           <p className="text-xs sm:text-sm font-light tracking-[0.04em] uppercase text-[#CCCCCC] mt-2">
+                            {work.medium}
+                          </p>
+                          <p className="text-xs sm:text-sm font-light tracking-[0.04em] uppercase text-[#CCCCCC] mt-1.5">
                             {work.dimension}
                           </p>
-                          <div
-                            className={`mt-4 flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] ${
-                              isReversed ? 'md:justify-end' : 'md:justify-start'
-                            }`}
-                          >
-                            <span className="border border-[#262626] px-2.5 py-0.5 text-[#A3A3A3]">
-                              {work.ownerSummary?.displayName ||
-                                (work.currentOwnerType === 'COLLECTOR'
-                                  ? 'Verified Collector Custody'
-                                  : `${artist.name} Studio`)}
-                            </span>
-                            <span
-                              className={`border px-2.5 py-0.5 ${
-                                work.isLockedForTransaction
-                                  ? 'border-amber-700/70 text-amber-300'
-                                  : work.askStatus === 'ACTIVE'
-                                    ? 'border-emerald-800/70 text-emerald-300'
-                                    : 'border-[#333333] text-[#737373]'
-                              }`}
-                            >
-                              {work.isLockedForTransaction
-                                ? 'In Settlement'
-                                : `Acquisition Inquiry · ${work.askStatus}`}
-                            </span>
-                          </div>
+                          <p className="text-xs sm:text-sm font-light tracking-[0.06em] text-[#A3A3A3] mt-1.5">
+                            {work.year}
+                          </p>
                           <div className="mt-8">
                             <EditorialLink
                               to={`/artworks/${work.id}`}
@@ -354,7 +371,6 @@ export default function ArtistDetailPage() {
             </section>
           </>
         )}
-      </div>
     </div>
   )
 }

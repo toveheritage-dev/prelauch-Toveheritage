@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { preloadImage } from '../services/galleryCache'
 import { resolveMediaUrl } from '../utils/media'
@@ -66,22 +66,22 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
         </span>
 
         {total > 1 && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={handlePrev}
               aria-label="Previous story image"
-              className="w-10 h-10 md:w-8 md:h-8 border border-[#2A2A2A] bg-[#0A0A0A] flex items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
+              className="p-1 bg-transparent text-[#888888] hover:text-white transition-colors cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4 stroke-[1.5]" />
+              <ChevronLeft className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
             <button
               type="button"
               onClick={handleNext}
               aria-label="Next story image"
-              className="w-10 h-10 md:w-8 md:h-8 border border-[#2A2A2A] bg-[#0A0A0A] flex items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
+              className="p-1 bg-transparent text-[#888888] hover:text-white transition-colors cursor-pointer"
             >
-              <ChevronRight className="w-4 h-4 stroke-[1.5]" />
+              <ChevronRight className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
           </div>
         )}
@@ -116,9 +116,10 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                 setActiveIndex(idx)
                 setLightboxIndex(idx)
               }}
-              className="w-[calc(50%-8px)] shrink-0 border border-[#222222] bg-[#070707] group overflow-hidden relative text-left cursor-pointer hover:border-white/60 transition-colors"
+              aria-label={`View ${title} study ${idx + 1} fullscreen`}
+              className="w-[calc(50%-8px)] shrink-0 border border-[#242424] bg-[#121212] group overflow-hidden relative text-left cursor-pointer hover:border-white/60 transition-colors"
             >
-              <div className="aspect-[4/3] w-full overflow-hidden bg-[#111111]">
+              <div className="aspect-[4/3] w-full overflow-hidden bg-[#161616]">
                 <img
                   src={resolveMediaUrl(src)}
                   alt={`${title} story study ${idx + 1}`}
@@ -126,13 +127,6 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                   decoding="async"
                   className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                 />
-              </div>
-              <div className="px-3 py-2 flex items-center justify-between text-[10px] font-mono text-[#888888] border-t border-[#181818] bg-[#0A0A0A]">
-                <span>PLATE {String(idx + 1).padStart(2, '0')}</span>
-                <span className="inline-flex items-center gap-1 text-[#CCCCCC] group-hover:text-white">
-                  <Maximize2 className="w-3 h-3" />
-                  <span>Expand</span>
-                </span>
               </div>
             </button>
           ))}
@@ -153,9 +147,10 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                 setActiveIndex(idx)
                 setLightboxIndex(idx)
               }}
-              className="w-full shrink-0 border border-[#222222] bg-[#070707] overflow-hidden relative text-left cursor-pointer"
+              aria-label={`View ${title} detail ${idx + 1} fullscreen`}
+              className="w-full shrink-0 border border-[#242424] bg-[#121212] overflow-hidden relative text-left cursor-pointer"
             >
-              <div className="aspect-[4/3] w-full overflow-hidden bg-[#111111]">
+              <div className="aspect-[4/3] w-full overflow-hidden bg-[#161616]">
                 <img
                   src={resolveMediaUrl(src)}
                   alt={`${title} story detail ${idx + 1}`}
@@ -163,10 +158,6 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                   decoding="async"
                   className="w-full h-full object-cover"
                 />
-              </div>
-              <div className="px-3 py-2 flex items-center justify-between text-[10px] font-mono text-[#888888] border-t border-[#181818] bg-[#0A0A0A]">
-                <span>PLATE {String(idx + 1).padStart(2, '0')}</span>
-                <Maximize2 className="w-3 h-3 text-[#CCCCCC]" />
               </div>
             </button>
           ))}
@@ -198,14 +189,14 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4 sm:p-8 overflow-hidden overscroll-none"
+            className="th-modal-backdrop fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4 sm:p-8 overflow-hidden overscroll-none"
             onClick={() => setLightboxIndex(null)}
           >
             <button
               type="button"
               onClick={() => setLightboxIndex(null)}
               aria-label="Close lightbox"
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#333333] bg-[#0A0A0A] flex items-center justify-center text-white hover:border-white cursor-pointer"
+              className="absolute top-4 right-4 sm:top-5 sm:right-5 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#323232] bg-[#121212] flex items-center justify-center text-white hover:border-white cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -218,7 +209,7 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                   setLightboxIndex((lightboxIndex - 1 + total) % total)
                 }}
                 aria-label="Previous lightbox image"
-                className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#333333] bg-[#0A0A0A]/90 flex items-center justify-center text-white hover:border-white cursor-pointer"
+                className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#323232] bg-[#121212]/90 flex items-center justify-center text-white hover:border-white cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -229,7 +220,7 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
               className="max-w-4xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain flex flex-col items-center gap-4"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="bg-white p-3 sm:p-5 w-full flex items-center justify-center">
+              <div className="th-art-mat bg-white p-3 sm:p-5 w-full flex items-center justify-center">
                 <img
                   src={resolveMediaUrl(cleanImages[lightboxIndex])}
                   alt={`${title} plate ${lightboxIndex + 1}`}
@@ -255,7 +246,7 @@ export default function StoryCarousel({ images, title }: StoryCarouselProps) {
                   setLightboxIndex((lightboxIndex + 1) % total)
                 }}
                 aria-label="Next lightbox image"
-                className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#333333] bg-[#0A0A0A]/90 flex items-center justify-center text-white hover:border-white cursor-pointer"
+                className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 sm:w-10 sm:h-10 border border-[#323232] bg-[#121212]/90 flex items-center justify-center text-white hover:border-white cursor-pointer"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>

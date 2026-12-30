@@ -9,9 +9,11 @@ import { AppError } from '../utils/AppError'
 import { prisma } from '../utils/prisma'
 import {
   buildPublicOwnerSummary,
+  buildPublicPreviousOwnerSummary,
   maskPersonName,
   maskWalletAddress,
   omitArtworkPricing,
+  resolvePublicUsername,
 } from '../utils/serializers'
 import { logActivity, logActivityAsync } from './audit.service'
 import {
@@ -107,6 +109,9 @@ export async function listArtworks(filters: {
         select: {
           id: true,
           fullName: true,
+          username: true,
+          email: true,
+          memberCode: true,
           stellarPublicKey: true,
           whatsappLink: true,
         },
@@ -182,6 +187,9 @@ export async function getArtworkById(artworkId: string) {
         select: {
           id: true,
           fullName: true,
+          username: true,
+          email: true,
+          memberCode: true,
           stellarPublicKey: true,
           whatsappLink: true,
         },
@@ -194,6 +202,9 @@ export async function getArtworkById(artworkId: string) {
             select: {
               id: true,
               fullName: true,
+              username: true,
+              email: true,
+              memberCode: true,
               stellarPublicKey: true,
             },
           },
@@ -210,10 +221,21 @@ export async function getArtworkById(artworkId: string) {
     artwork.ownershipHistory.length
   )
 
+  const artistWithFallbackWallet = {
+    ...artwork.artist,
+    stellarPublicKey: artwork.artist.stellarPublicKey || getPublicThWalletKey(),
+  }
+
   const ownerSummary = buildPublicOwnerSummary({
     currentOwnerType: artwork.currentOwnerType,
-    artist: artwork.artist,
+    artist: artistWithFallbackWallet,
     currentOwner: artwork.currentOwner,
+  })
+
+  const previousOwnerSummary = buildPublicPreviousOwnerSummary({
+    currentOwnerType: artwork.currentOwnerType,
+    artist: artistWithFallbackWallet,
+    ownershipHistory: artwork.ownershipHistory,
   })
 
   const maskedProvenance = [
@@ -221,7 +243,11 @@ export async function getArtworkById(artworkId: string) {
       stage: 'ORIGINAL_ARTIST',
       label: artwork.artist.name,
       sublabel: 'Original Studio Creation',
-      maskedWallet: maskWalletAddress(artwork.artist.stellarPublicKey),
+      username: artwork.artist.slug,
+      walletAddress: artwork.artist.stellarPublicKey || getPublicThWalletKey(),
+      maskedWallet: maskWalletAddress(
+        artwork.artist.stellarPublicKey || getPublicThWalletKey()
+      ),
       timestamp: artwork.createdAt,
       certificateRef: artwork.certificate?.certificateId ?? null,
     },
@@ -236,6 +262,8 @@ export async function getArtworkById(artworkId: string) {
       collectorPosition: h.collectorPosition,
       label: `Collector #${String(h.collectorPosition).padStart(2, '0')} · ${maskPersonName(h.owner.fullName)}`,
       sublabel: h.previousOwnerLabel || 'Private Provenance Transfer',
+      username: resolvePublicUsername(h.owner),
+      walletAddress: h.owner.stellarPublicKey ?? null,
       maskedWallet: maskWalletAddress(h.owner.stellarPublicKey),
       royaltyPercent: Number(h.currentRoyaltyPercent),
       timestamp: h.acquiredAt,
@@ -244,11 +272,23 @@ export async function getArtworkById(artworkId: string) {
     })),
   ]
 
-  const { currentOwner: _rawOwner, ...restArtwork } = artwork
+  const sanitizedOwnershipHistory = artwork.ownershipHistory.map(({ owner, ...h }) => ({
+    ...h,
+    owner: {
+      id: owner.id,
+      fullName: maskPersonName(owner.fullName),
+      username: resolvePublicUsername(owner),
+      stellarPublicKey: owner.stellarPublicKey,
+    },
+  }))
+
+  const { currentOwner: _rawOwner, ownershipHistory: _rawHistory, ...restArtwork } = artwork
 
   return omitArtworkPricing({
     ...restArtwork,
+    ownershipHistory: sanitizedOwnershipHistory,
     ownerSummary,
+    previousOwnerSummary,
     maskedProvenance,
     nextBuyerEntitlement,
     stellarAssetCode: deriveCertificateAssetCode(artwork.id),

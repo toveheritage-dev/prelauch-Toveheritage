@@ -21,7 +21,7 @@ export default function QuotationBreakdownTable({
 
   return (
     <div
-      className={`border border-[#222222] bg-[#080808] ${
+      className={`border border-[#242424] bg-[#121212] ${
         compact ? 'p-3.5 text-[11px]' : 'p-4 sm:p-5 text-xs'
       } space-y-3`}
     >

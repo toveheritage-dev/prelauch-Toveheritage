@@ -61,6 +61,7 @@ export interface ApiBuyerSearchResult {
 
 export interface ApiUser {
   id: string
+  username?: string | null
   email: string
   fullName: string
   profilePhoto: string | null
@@ -165,6 +166,8 @@ export interface ApiMaskedProvenanceNode {
   collectorPosition?: number
   label: string
   sublabel: string
+  username?: string | null
+  walletAddress?: string | null
   maskedWallet: string | null
   royaltyPercent?: number
   timestamp: string
@@ -176,8 +179,10 @@ export interface ApiPublicOwnerSummary {
   ownerType: ArtworkOwnerType
   id: string
   displayName: string
+  username?: string | null
+  walletAddress?: string | null
   maskedWallet: string | null
-  hasContactChannel: boolean
+  hasContactChannel?: boolean
 }
 
 export interface ApiNextBuyerEntitlement {
@@ -221,6 +226,7 @@ export interface ApiArtwork {
   artist?: Pick<ApiArtist, 'id' | 'slug' | 'name'> & Partial<ApiArtist>
   certificate?: ApiDigitalCertificate | null
   ownerSummary?: ApiPublicOwnerSummary
+  previousOwnerSummary?: ApiPublicOwnerSummary | null
   maskedProvenance?: ApiMaskedProvenanceNode[]
   ownershipHistory?: ApiOwnershipHistory[]
   nextBuyerEntitlement?: ApiNextBuyerEntitlement
@@ -628,22 +634,34 @@ export interface ApiPortfolioResponse {
     }
   >
   entitlementSummary: {
+    ownedCount?: number
     royaltyEligibility: boolean
     enrollmentStatus?: 'Enrolled' | 'Not Yet Enrolled'
     royaltyWeight: string
     accumulatedRoyalty: number
+    accumulatedRoyaltyDecimal?: string
     pendingDistribution: number
+    pendingDistributionDecimal?: string
     availableBalance: number
+    availableBalanceDecimal?: string
     currency: string
     entitledPositions?: Array<{
       id: string
       artworkId: string
+      artworkCode?: string
       artworkTitle: string
+      artworkImageUrl?: string | null
+      artistName?: string | null
       collectorPosition: number
       collectorPositionLabel: string
       rateMechanism: 'FIXED_RATE' | 'PROGRESSIVE_REDUCTION'
+      royaltyModel?: 'FIXED_RATE' | 'DECAYING_SHARE'
       royaltyPercent: number
+      royaltyPercentDecimal?: string
       reductionPercent: number
+      settledRoyaltyDecimal?: string
+      pendingRoyaltyDecimal?: string
+      currency?: string
       acquiredAt: string
       enrollmentStatus: 'Enrolled'
     }>
@@ -665,7 +683,9 @@ export interface ApiPortfolioResponse {
     artworkTitle: string
     currency: string
     amount: number
+    amountDecimal?: string
     royaltyPercent: number
+    royaltyPercentDecimal?: string
     rateMechanism: string
     status: BlockchainStepStatus
     settlementTxHash: string | null

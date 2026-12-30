@@ -108,6 +108,95 @@ export async function updateOwnCollectorProfile(
   return serializeCollectorProfile(updated)
 }
 
+export async function updateOwnProfileSettings(
+  userId: string,
+  input: {
+    username?: string
+    email?: string
+    contactLink?: string
+    whatsappLink?: string
+  }
+) {
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      email: true,
+      username: true,
+      fullName: true,
+      role: true,
+    },
+  })
+
+  if (!existing) {
+    throw new AppError('User account not found', 404, 'USER_NOT_FOUND')
+  }
+
+  if (input.username !== undefined) {
+    const duplicateUsername = await prisma.user.findFirst({
+      where: {
+        username: input.username,
+        NOT: { id: userId },
+      },
+      select: { id: true },
+    })
+    if (duplicateUsername) {
+      throw new AppError(
+        'That username is already taken by another collector',
+        409,
+        'USERNAME_IN_USE'
+      )
+    }
+  }
+
+  if (input.email !== undefined) {
+    const duplicateEmail = await prisma.user.findFirst({
+      where: {
+        email: input.email,
+        NOT: { id: userId },
+      },
+      select: { id: true },
+    })
+    if (duplicateEmail) {
+      throw new AppError(
+        'That email address is already registered to another account',
+        409,
+        'EMAIL_ALREADY_EXISTS'
+      )
+    }
+  }
+
+  const data: Prisma.UserUpdateInput = {}
+  if (input.username !== undefined) {
+    data.username = input.username
+  }
+  if (input.email !== undefined) {
+    data.email = input.email
+  }
+  const nextContact =
+    input.contactLink !== undefined ? input.contactLink : input.whatsappLink
+  if (nextContact !== undefined) {
+    data.whatsappLink = nextContact === '' ? null : nextContact
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data,
+  })
+
+  logActivityAsync({
+    actorId: updated.id,
+    actorRole: updated.role,
+    actorName: updated.fullName,
+    action: 'PROFILE_UPDATED',
+    entityType: 'USER',
+    entityId: updated.id,
+    summary: `Updated profile settings (@${updated.username || updated.email.split('@')[0]}, ${updated.email})`,
+  })
+
+  return serializeCollectorProfile(updated)
+}
+
 export async function changeOwnPassword(
   userId: string,
   input: { currentPassword: string; newPassword: string }

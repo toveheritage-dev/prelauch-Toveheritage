@@ -99,16 +99,16 @@ export function SingleImageUploadField({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className={`border rounded-xl p-4 transition-colors bg-black ${
+        className={`border rounded-xl p-4 transition-colors bg-[#0B0B0B] ${
           dragging
             ? 'border-white bg-[#121212]'
-            : 'border-[#222222] hover:border-[#3A3A3A]'
+            : 'border-[#242424] hover:border-[#3A3A3A]'
         }`}
       >
         {value ? (
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             {variant === 'portrait' ? (
-              <div className="w-20 h-20 rounded-full overflow-hidden border border-[#333333] bg-[#111111] shrink-0 mx-auto sm:mx-0">
+              <div className="w-20 h-20 rounded-full overflow-hidden border border-[#323232] bg-[#161616] shrink-0 mx-auto sm:mx-0">
                 <img
                   src={resolveMediaUrl(value)}
                   alt={label}
@@ -116,7 +116,7 @@ export function SingleImageUploadField({
                 />
               </div>
             ) : (
-              <div className="w-28 h-24 bg-white p-1.5 border border-[#2A2A2A] shrink-0 flex items-center justify-center mx-auto sm:mx-0">
+              <div className="th-art-mat w-28 h-24 bg-white p-1.5 border border-[#2A2A2A] shrink-0 flex items-center justify-center mx-auto sm:mx-0">
                 <img
                   src={resolveMediaUrl(value)}
                   alt={label}
@@ -230,7 +230,7 @@ export function MultiImageUploadField({
   }
 
   return (
-    <div className="border border-[#1F1F1F] bg-black rounded-xl p-4 space-y-3 text-xs">
+    <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[10px] uppercase tracking-[0.16em] text-[#A3A3A3]">
           {label} ({values.length})
@@ -273,7 +273,7 @@ export function MultiImageUploadField({
           void handleFilesSelected(e.dataTransfer.files)
         }}
         className={`border border-dashed rounded-xl p-4 transition-colors ${
-          dragging ? 'border-white bg-[#121212]' : 'border-[#262626] bg-[#050505]'
+          dragging ? 'border-white bg-[#121212]' : 'border-[#242424] bg-[#121212]'
         }`}
       >
         {values.length === 0 ? (
@@ -297,15 +297,15 @@ export function MultiImageUploadField({
             {values.map((imgUrl, idx) => (
               <div
                 key={`story-upload-${idx}-${imgUrl}`}
-                className="bg-[#0A0A0A] border border-[#222222] rounded-lg p-2 space-y-2"
+                className="bg-[#121212] border border-[#242424] rounded-lg p-2 space-y-2"
               >
-                <div className="relative aspect-[4/3] bg-white p-1 overflow-hidden flex items-center justify-center">
+                <div className="th-art-mat relative aspect-[4/3] bg-white p-1 overflow-hidden flex items-center justify-center">
                   <img
                     src={resolveMediaUrl(imgUrl)}
                     alt={`Story plate ${idx + 1}`}
                     className="w-full h-full object-cover"
                   />
-                  <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/80 text-white text-[9px] font-mono">
+                  <span className="th-photo-keep absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/80 text-white text-[9px] font-mono">
                     {String(idx + 1).padStart(2, '0')}
                   </span>
                 </div>

@@ -61,6 +61,7 @@ function acquireScrollLock(): void {
       const computedPadRight =
         parseFloat(window.getComputedStyle(body).paddingRight || '0') || 0
       body.style.paddingRight = `${computedPadRight + scrollbarWidth}px`
+      html.style.setProperty('--scrollbar-comp', `${scrollbarWidth}px`)
     }
 
     html.style.overflow = 'hidden'
@@ -102,6 +103,7 @@ function releaseScrollLock(): void {
     body.style.right = savedStyles.bodyRight
     body.style.width = savedStyles.bodyWidth
     body.style.paddingRight = savedStyles.bodyPaddingRight
+    html.style.removeProperty('--scrollbar-comp')
 
     // Force synchronous reflow so document.documentElement.scrollHeight & Lenis limit update before scroll restoration
     void html.offsetHeight

@@ -12,6 +12,7 @@ import {
 import type { ApiBackofficeStellarHealth } from '../../types/api'
 import { shortenStellarKey } from '../../utils/media'
 import { BACKOFFICE_TABS, type BackofficeTab } from './backofficeTabs'
+import ThemeToggleSwitch from '../ThemeToggleSwitch'
 
 interface BackofficeHeaderProps {
   activeTab: BackofficeTab
@@ -62,7 +63,7 @@ export default function BackofficeHeader({
   const shortPub = resolvedEscrowKey ? shortenStellarKey(resolvedEscrowKey) : 'Not Set'
 
   return (
-    <header className="border-b border-[#1F1F1F] bg-black sticky top-0 z-40">
+    <header className="border-b border-[#242424] bg-[#0B0B0B] sticky top-0 z-40">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-12 py-3 md:py-0 md:min-h-16 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-3 sm:gap-4 min-w-0">
           <Link
@@ -178,16 +179,18 @@ export default function BackofficeHeader({
           <button
             type="button"
             onClick={onReload}
-            className="p-2 rounded-lg border border-[#1F1F1F] bg-[#0A0A0A] text-[#A3A3A3] hover:text-white hover:border-[#3A3A3A] transition-colors cursor-pointer"
+            className="p-2 rounded-lg border border-[#242424] bg-[#121212] text-[#A3A3A3] hover:text-white hover:border-[#3A3A3A] transition-colors cursor-pointer"
             aria-label="Reload backoffice data"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
 
+          <ThemeToggleSwitch />
+
           <button
             type="button"
             onClick={onLogout}
-            className="rounded-lg border border-[#1F1F1F] px-3 py-1.5 text-[11px] uppercase tracking-[0.14em] text-[#A3A3A3] hover:text-white hover:border-[#3A3A3A] transition-colors cursor-pointer"
+            className="rounded-lg border border-[#242424] px-3 py-1.5 text-[11px] uppercase tracking-[0.14em] text-[#A3A3A3] hover:text-white hover:border-[#3A3A3A] transition-colors cursor-pointer"
           >
             SIGN OUT
           </button>
@@ -195,7 +198,7 @@ export default function BackofficeHeader({
       </div>
 
       {/* Horizontal Scrollable Admin Tabs (Responsive Mobile -> Desktop) */}
-      <nav aria-label="Backoffice Sections" className="border-t border-[#181818] bg-[#040404]">
+      <nav aria-label="Backoffice Sections" className="border-t border-[#242424] bg-[#121212]">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-12 flex items-center gap-6 sm:gap-8 overflow-x-auto whitespace-nowrap no-scrollbar">
           {BACKOFFICE_TABS.map((tab) => {
             const Icon = tab.icon

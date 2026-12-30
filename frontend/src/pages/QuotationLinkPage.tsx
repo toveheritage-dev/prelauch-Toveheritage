@@ -45,7 +45,7 @@ export default function QuotationLinkPage() {
     }
   }, [code])
 
-  const fallbackPath = user?.role === 'BACKOFFICE' ? '/backoffice' : '/dashboard'
+  const fallbackPath = user?.role === 'BACKOFFICE' ? '/backoffice' : '/myvault/galleries'
 
   if (!code) {
     return null
@@ -53,8 +53,8 @@ export default function QuotationLinkPage() {
 
   if (loadedCode === code && errorMsg) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center px-6">
-        <div className="max-w-md w-full border border-[#222222] bg-[#0A0A0A] rounded-2xl p-8 space-y-5 text-center">
+      <div className="min-h-screen bg-[#0B0B0B] text-white flex items-center justify-center px-6">
+        <div className="max-w-md w-full border border-[#242424] bg-[#121212] rounded-2xl p-8 space-y-5 text-center">
           <AlertTriangle className="w-8 h-8 text-[#F59E0B] mx-auto stroke-[1.5]" />
           <div className="space-y-1.5">
             <p className="text-[10px] uppercase tracking-[0.22em] text-[#737373]">
@@ -76,11 +76,11 @@ export default function QuotationLinkPage() {
   }
 
   if (!quotation) {
-    return <div className="min-h-screen bg-black" />
+    return <div className="min-h-screen bg-[#0B0B0B]" />
   }
 
   return (
-    <div className="min-h-screen bg-black text-white">
+    <div className="min-h-screen bg-[#0B0B0B] text-white">
       <QuotationFlowModal
         isOpen
         onClose={() => navigate(fallbackPath, { replace: true })}

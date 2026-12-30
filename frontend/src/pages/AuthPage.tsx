@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, Eye, EyeOff } from 'lucide-react'
 import ladyJaneImg from '../assets/art-lady-jane-grey.jpg'
 import ToveMonogram from '../components/ToveMonogram'
+import ThemeToggleSwitch from '../components/ThemeToggleSwitch'
 import { useAuth } from '../context/useAuth'
 
 interface AuthPageProps {
@@ -22,11 +23,29 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
     password: '',
     confirmPassword: '',
     country: '',
-    phoneNumber: '',
   })
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [forgotOpen, setForgotOpen] = useState(false)
+
+  const handleBack = () => {
+    const historyState =
+      typeof window !== 'undefined'
+        ? (window.history.state as { idx?: number } | null)
+        : null
+    const canGoBack =
+      typeof historyState?.idx === 'number'
+        ? historyState.idx > 0
+        : typeof window !== 'undefined' && window.history.length > 1
+
+    if (canGoBack) {
+      navigate(-1)
+    } else {
+      navigate('/', { replace: true })
+    }
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -46,7 +65,6 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
           password: form.password,
           fullName,
           country: form.country.trim() || undefined,
-          phoneNumber: form.phoneNumber.trim() || undefined,
         })
         navigate('/onboarding/kyc')
         return
@@ -74,7 +92,7 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
       } else if (isSafeRedirect && fromPath) {
         navigate(fromPath, { replace: true })
       } else {
-        navigate('/dashboard', { replace: true })
+        navigate('/myvault/galleries', { replace: true })
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Authentication failed')
@@ -83,19 +101,29 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
     }
   }
 
-  const fillSeedAccount = (email: string, password: string) => {
-    setForm((f) => ({
-      ...f,
-      email,
-      password,
-    }))
-    setErrorMsg(null)
-  }
+  const inputBaseClass =
+    'w-full bg-[#121212] border border-[#242424] rounded-lg px-4 py-3 text-xs sm:text-sm text-white caret-white placeholder-[#737373] selection:bg-[#333333] selection:text-white focus:outline-none focus:border-white focus:bg-[#161616] transition-colors'
 
   return (
-    <div className="min-h-screen bg-black text-white grid grid-cols-1 lg:grid-cols-2">
+    <div className="relative min-h-screen bg-[#0B0B0B] text-white grid grid-cols-1 lg:grid-cols-2">
+      {/* Top-Left Floating Back Navigation (Desktop over artwork panel & Mobile) */}
+      <button
+        type="button"
+        onClick={handleBack}
+        aria-label="Go back"
+        className="fixed lg:absolute top-5 left-5 sm:top-7 sm:left-8 z-30 inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] text-[#CCCCCC] hover:text-white transition-colors cursor-pointer bg-[#121212]/90 border border-[#242424] lg:border-0 lg:bg-transparent backdrop-blur-sm lg:backdrop-blur-none px-3 py-1.5 rounded-full lg:p-0 lg:text-white drop-shadow"
+      >
+        <ChevronLeft className="w-4 h-4 stroke-[1.75]" />
+        <span>BACK</span>
+      </button>
+
+      {/* Top-Right Theme Toggle */}
+      <div className="fixed lg:absolute top-5 right-5 sm:top-7 sm:right-8 z-30">
+        <ThemeToggleSwitch />
+      </div>
+
       {/* Left: Atmospheric Painting + Translucent TH Monogram Watermark */}
-      <div className="relative hidden lg:flex items-center justify-center overflow-hidden bg-black">
+      <div className="th-photo-scrim relative hidden lg:flex items-center justify-center overflow-hidden bg-[#0B0B0B]">
         <img
           src={ladyJaneImg}
           alt="Classical archival painting"
@@ -104,27 +132,19 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
           fetchPriority="high"
           className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/25 via-black/40 to-black" />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/25 via-black/40 to-[#0B0B0B]" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/70" />
 
         <div className="relative z-10 flex items-center justify-center">
           <ToveMonogram
-            className="w-56 h-64 text-white/45 drop-shadow-2xl"
+            className="th-photo-keep w-56 h-64 text-white/45 drop-shadow-2xl"
             color="currentColor"
           />
         </div>
       </div>
 
       {/* Right: Auth Form */}
-      <div className="relative flex flex-col justify-center items-center px-6 sm:px-12 py-12 bg-black">
-        <Link
-          to="/"
-          className="absolute top-7 left-6 sm:left-10 inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] text-[#888888] hover:text-white transition-colors"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          <span>Home</span>
-        </Link>
-
+      <div className="relative flex flex-col justify-center items-center px-6 sm:px-12 pt-20 pb-12 lg:py-12 bg-[#0B0B0B]">
         <div className="w-full max-w-[400px]">
           <div className="lg:hidden flex justify-center mb-6">
             <ToveMonogram className="w-9 h-11 text-white/80" color="currentColor" />
@@ -149,7 +169,7 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {isSignup && (
               <>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
                       FIRST NAME
@@ -157,12 +177,13 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                     <input
                       type="text"
                       required
+                      autoComplete="given-name"
                       placeholder="First"
                       value={form.firstName}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, firstName: e.target.value }))
                       }
-                      className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
+                      className={inputBaseClass}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -172,48 +193,34 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                     <input
                       type="text"
                       required
+                      autoComplete="family-name"
                       placeholder="Last"
                       value={form.lastName}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, lastName: e.target.value }))
                       }
-                      className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
+                      className={inputBaseClass}
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                      COUNTRY
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Switzerland"
-                      value={form.country}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, country: e.target.value }))
-                      }
-                      className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                      WHATSAPP / PHONE
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="+41 44 580 1290"
-                      value={form.phoneNumber}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, phoneNumber: e.target.value }))
-                      }
-                      className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
-                    />
-                  </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
+                    COUNTRY
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="country-name"
+                    placeholder="Switzerland"
+                    value={form.country}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, country: e.target.value }))
+                    }
+                    className={inputBaseClass}
+                  />
                 </div>
 
-                <p className="text-[11px] font-light text-[#737373] border border-[#1E1E1E] bg-[#070707] px-3.5 py-2.5">
+                <p className="text-[11px] font-light text-[#737373] border border-[#242424] bg-[#121212] px-3.5 py-2.5">
                   Collector Registration · Independent artists are curated and onboarded directly via Tove Heritage Backoffice.
                 </p>
               </>
@@ -226,12 +233,13 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
               <input
                 type="email"
                 required
+                autoComplete="email"
                 placeholder="collector@toveheritage.org"
                 value={form.email}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, email: e.target.value }))
                 }
-                className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
+                className={inputBaseClass}
               />
             </div>
 
@@ -250,21 +258,37 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                   </button>
                 )}
               </div>
-              <input
-                type="password"
-                required
-                minLength={8}
-                placeholder="Min. 8 characters"
-                value={form.password}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, password: e.target.value }))
-                }
-                className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  autoComplete={isSignup ? 'new-password' : 'current-password'}
+                  placeholder="Min. 8 characters"
+                  value={form.password}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, password: e.target.value }))
+                  }
+                  className={`${inputBaseClass} pr-11`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4 stroke-[1.75]" />
+                  ) : (
+                    <Eye className="w-4 h-4 stroke-[1.75]" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {!isSignup && forgotOpen && (
-              <div className="border border-[#222222] bg-[#0A0A0A] p-3.5 text-[11px] text-[#A3A3A3] leading-relaxed space-y-1.5">
+              <div className="border border-[#242424] bg-[#121212] p-3.5 text-[11px] text-[#A3A3A3] leading-relaxed space-y-1.5">
                 <p className="text-white font-medium uppercase tracking-[0.12em] text-[10px]">
                   SELF-SERVICE PASSWORD POLICY
                 </p>
@@ -284,16 +308,36 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                 <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
                   CONFIRM PASSWORD
                 </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Confirm Password"
-                  value={form.confirmPassword}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, confirmPassword: e.target.value }))
-                  }
-                  className="w-full bg-[#141414] border border-[#222222] rounded-lg px-4 py-3 text-xs sm:text-sm text-white placeholder-[#525252] focus:outline-none focus:border-white transition-colors"
-                />
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="Confirm Password"
+                    value={form.confirmPassword}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, confirmPassword: e.target.value }))
+                    }
+                    className={`${inputBaseClass} pr-11`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    aria-label={
+                      showConfirmPassword
+                        ? 'Hide confirm password'
+                        : 'Show confirm password'
+                    }
+                    aria-pressed={showConfirmPassword}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="w-4 h-4 stroke-[1.75]" />
+                    ) : (
+                      <Eye className="w-4 h-4 stroke-[1.75]" />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -319,47 +363,6 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
               {isSignup ? 'Login' : 'Sign up'}
             </Link>
           </p>
-
-          {!isSignup && (
-            <div className="mt-8 pt-6 border-t border-[#181818] text-center">
-              <p className="text-[10px] uppercase tracking-[0.18em] text-[#525252] mb-2.5">
-                Seeded Account Presets
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-[#888888]">
-                <button
-                  type="button"
-                  onClick={() => fillSeedAccount('collector1@toveheritage.com', 'Collector1#2026')}
-                  className="hover:text-white underline underline-offset-4 cursor-pointer"
-                >
-                  Collector 1 (Aria · TH-C001)
-                </button>
-                <span className="text-[#333333]">·</span>
-                <button
-                  type="button"
-                  onClick={() => fillSeedAccount('collector2@toveheritage.com', 'Collector2#2026')}
-                  className="hover:text-white underline underline-offset-4 cursor-pointer"
-                >
-                  Collector 2 (Nadia · TH-C002)
-                </button>
-                <span className="text-[#333333]">·</span>
-                <button
-                  type="button"
-                  onClick={() => fillSeedAccount('collector3@toveheritage.com', 'Collector3#2026')}
-                  className="hover:text-white underline underline-offset-4 cursor-pointer"
-                >
-                  Collector 3 (Damar · TH-C003)
-                </button>
-                <span className="text-[#333333]">·</span>
-                <button
-                  type="button"
-                  onClick={() => fillSeedAccount('admin@toveheritage.com', 'ToveAdmin#2026')}
-                  className="hover:text-white underline underline-offset-4 cursor-pointer"
-                >
-                  Backoffice Admin
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

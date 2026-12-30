@@ -604,7 +604,7 @@ export default function BackofficePage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col">
+    <div className="min-h-screen bg-[#0B0B0B] text-white flex flex-col">
       <BackofficeHeader
         activeTab={activeTab}
         onSelectTab={setActiveTab}

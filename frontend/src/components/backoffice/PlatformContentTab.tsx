@@ -448,13 +448,13 @@ export default function PlatformContentTab({
             role="dialog"
             aria-modal="true"
             aria-label={editingArtistId ? 'Edit Non-Platform Artist' : 'Register Non-Platform Artist'}
-            className="fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+            className="th-modal-backdrop fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
             onClick={() => setShowArtistForm(false)}
           >
             <form
               onSubmit={(e) => void handleSubmitArtist(e)}
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[90dvh] bg-[#0A0A0A] border border-[#222222] rounded-2xl overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl"
             >
               <div className="shrink-0 flex items-center justify-between gap-4 px-6 py-4 border-b border-[#181818]">
                 <div>
@@ -675,13 +675,13 @@ export default function PlatformContentTab({
             role="dialog"
             aria-modal="true"
             aria-label={editingArtworkId ? 'Edit Artwork Record' : 'Catalog New Artwork'}
-            className="fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+            className="th-modal-backdrop fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
             onClick={() => setShowArtworkForm(false)}
           >
             <form
               onSubmit={(e) => void handleSubmitArtwork(e)}
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[90dvh] bg-[#0A0A0A] border border-[#222222] rounded-2xl overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl"
             >
               <div className="shrink-0 flex items-center justify-between gap-4 px-6 py-4 border-b border-[#181818]">
                 <div>
@@ -1032,7 +1032,7 @@ export default function PlatformContentTab({
               className="border border-[#1F1F1F] bg-[#0A0A0A] rounded-xl p-6 space-y-4"
             >
               <div className="flex items-center gap-3.5">
-                <div className="bg-white p-1 w-16 h-14 shrink-0 flex items-center justify-center">
+                <div className="th-art-mat bg-white p-1 w-16 h-14 shrink-0 flex items-center justify-center">
                   <img
                     src={resolveMediaUrl(work.imageUrl)}
                     alt={work.title}

@@ -1,9 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#000000" />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('tove_heritage_theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+      } catch (e) {}
+    </script>
     <title>Tove Heritage — Global Art Marketplace &amp; Digital Provenance</title>
     <meta
       name="description"
@@ -14,7 +21,11 @@
       content="Tove Heritage, fine art marketplace, digital provenance, Stellar blockchain, SEP-41, collector royalties, contemporary art"
     />
     <link rel="canonical" href="https://toveheritage.org/" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon-dark.png?v=3" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/png" href="/favicon-light.png?v=3" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/png" href="/favicon-dark.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <meta name="theme-color" content="#0B0B0B" />
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
@@ -49,7 +60,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-black text-white antialiased selection:bg-white selection:text-black">
+  <body class="bg-[#0B0B0B] text-white antialiased selection:bg-white selection:text-black">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

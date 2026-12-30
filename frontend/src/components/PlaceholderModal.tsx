@@ -98,7 +98,7 @@ function ModalBody({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.4, ease: MUSEUM_EASE }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
+      className="th-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-hidden overscroll-none"
       onClick={onClose}
     >
       <motion.div
@@ -106,7 +106,7 @@ function ModalBody({
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 8, scale: 0.985 }}
         transition={FAST_MUSEUM_TRANSITION}
-        className="relative flex flex-col w-full max-w-md max-h-[90dvh] bg-[#090909] border border-[#222222] rounded-2xl overflow-hidden text-white shadow-2xl"
+        className="relative flex flex-col w-full max-w-md max-h-[90dvh] bg-[#121212] border border-[#242424] rounded-2xl overflow-hidden text-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -146,8 +146,8 @@ function ModalBody({
             )}
 
             {artwork && (
-              <div className="flex items-center gap-4 border border-[#222222] rounded-xl p-3 bg-black">
-                <div className="bg-white p-1 w-14 h-12 shrink-0 flex items-center justify-center">
+              <div className="flex items-center gap-4 border border-[#242424] rounded-xl p-3 bg-[#0B0B0B]">
+                <div className="th-art-mat bg-white p-1 w-14 h-12 shrink-0 flex items-center justify-center">
                   <img
                     src={resolveMediaUrl(artwork.imageUrl)}
                     alt={artwork.title}
@@ -169,7 +169,7 @@ function ModalBody({
 
             {(mode === 'connect-wallet' || mode === 'pay-with-stellar') && (
               <div className="space-y-3">
-                <div className="border border-[#222222] rounded-xl p-4 bg-black flex items-center justify-between">
+                <div className="border border-[#242424] rounded-xl p-4 bg-[#0B0B0B] flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <Wallet className="w-5 h-5 text-white stroke-[1.5]" />
                     <div>
@@ -188,7 +188,7 @@ function ModalBody({
                   </span>
                 </div>
                 {mode === 'pay-with-stellar' && (
-                  <div className="border border-[#1A1A1A] rounded-xl p-3.5 bg-black space-y-1.5 text-xs">
+                  <div className="border border-[#242424] rounded-xl p-3.5 bg-[#0B0B0B] space-y-1.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-[#737373]">Escrow Status Flow</span>
                       <span className="font-mono text-[#CCCCCC]">
@@ -206,7 +206,7 @@ function ModalBody({
 
             {mode === 'ask-to-buy' && (
               <>
-                <div className="flex items-center justify-between border border-[#222222] rounded-lg px-3.5 py-2.5 bg-black">
+                <div className="flex items-center justify-between border border-[#242424] rounded-lg px-3.5 py-2.5 bg-[#0B0B0B]">
                   <span className="text-xs text-[#888888]">Stellar Wallet Status</span>
                   {walletConnected && walletAddress ? (
                     <span className="text-xs font-mono text-emerald-400">

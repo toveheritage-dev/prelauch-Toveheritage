@@ -112,7 +112,7 @@ export function extractBreakdownFromQuotation(
     sellerShippingAmount,
     platformShippingAmount,
     totalSellerPayout,
-    currency: q.currency || snap?.currency || 'XLM',
+    currency: q.currency || snap?.currency || 'USDC',
     isPrimarySale: snap?.isPrimarySale ?? q.sellerId === null,
     isGalleryCollab,
     sellerSplitPct,

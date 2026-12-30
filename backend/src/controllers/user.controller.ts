@@ -8,8 +8,15 @@ export const getCollectorProfile = asyncHandler(async (req: Request, res: Respon
   res.status(200).json({ success: true, data: profile })
 })
 
+export const getProfile = getCollectorProfile
+
 export const updateCollectorProfile = asyncHandler(async (req: Request, res: Response) => {
   const profile = await userService.updateOwnCollectorProfile(req.user!.sub, req.body)
+  res.status(200).json({ success: true, data: profile })
+})
+
+export const updateProfileSettings = asyncHandler(async (req: Request, res: Response) => {
+  const profile = await userService.updateOwnProfileSettings(req.user!.sub, req.body)
   res.status(200).json({ success: true, data: profile })
 })
 
