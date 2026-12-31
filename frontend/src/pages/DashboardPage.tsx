@@ -2,14 +2,18 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
+  AlertCircle,
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   Handshake,
@@ -17,7 +21,6 @@ import {
   List,
   Lock,
   LogOut,
-  Menu,
   Pencil,
   Plus,
   RefreshCw,
@@ -29,6 +32,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
+import { useTheme } from '../context/useTheme'
 import ThemeToggleSwitch from '../components/ThemeToggleSwitch'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
@@ -63,7 +67,6 @@ import {
   resolveMediaUrl,
   shortenStellarKey,
 } from '../utils/media'
-import WalletConnectButton from '../components/WalletConnectButton'
 import CertificateModal from '../components/CertificateModal'
 import StellarPaymentModal from '../components/StellarPaymentModal'
 import QuotationFlowModal from '../components/QuotationFlowModal'
@@ -73,6 +76,7 @@ import MobileDynamicIsland, {
 } from '../components/MobileDynamicIsland'
 import ProfileSecurityView from '../components/ProfileSecurityView'
 import EntitlementView from '../components/EntitlementView'
+import VaultWalletView from '../components/VaultWalletView'
 import { extractBreakdownFromQuotation } from '../utils/quotationBreakdown'
 
 export type DashboardTab = 'galleries' | 'wallet' | 'entitlement' | 'quotation' | 'profile'
@@ -95,25 +99,30 @@ function resolveTabFromPathname(pathname: string, fallback: DashboardTab): Dashb
   return fallback
 }
 
-function getSidebarInitials(
+function getCollectorInitials(
+  fullName?: string | null,
   username?: string | null,
-  email?: string | null,
-  fullName?: string | null
+  email?: string | null
 ): string {
-  const candidate = (username || email?.split('@')[0] || fullName || 'TH')
-    .trim()
-    .replace(/^@+/, '')
-  const segments = candidate
-    .split(/[._\s-]+/)
-    .map((p) => p.replace(/[^a-zA-Z0-9]/g, ''))
-    .filter(Boolean)
+  const candidates = [fullName, username, email?.split('@')[0]]
+  for (const raw of candidates) {
+    const cleaned = (raw || '').trim().replace(/^@+/, '')
+    if (!cleaned) continue
+    const segments = cleaned
+      .split(/[._\s-]+/)
+      .map((part) => part.replace(/[^a-zA-Z0-9]/g, ''))
+      .filter(Boolean)
 
-  if (segments.length >= 2) {
-    return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
+    if (segments.length >= 2) {
+      return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
+    }
   }
-  const flat = candidate.replace(/[^a-zA-Z0-9]/g, '')
-  if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
-  if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
+
+  for (const raw of candidates) {
+    const flat = (raw || '').trim().replace(/[^a-zA-Z0-9]/g, '')
+    if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
+    if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
+  }
   return 'TH'
 }
 
@@ -164,12 +173,11 @@ function getOutgoingSortRank(q: ApiQuotation): number {
 
 export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPageProps) {
   const { user, setUser, logout } = useAuth()
+  const { theme } = useTheme()
   const {
     connected: walletConnected,
     address: freighterAddress,
     xlmBalance,
-    isWrongNetwork,
-    connecting: walletConnecting,
     stellarConfig,
     connectWallet,
     disconnectWallet,
@@ -181,7 +189,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
   const location = useLocation()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
   const activeTab = resolveTabFromPathname(location.pathname, defaultTab)
 
   const navigateToTab = useCallback(
@@ -194,8 +201,27 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
   const [entitlementRefreshNonce, setEntitlementRefreshNonce] = useState(0)
   const [referenceNowMs] = useState(() => Date.now())
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('th_vault_sidebar_collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const toggleSidebarCollapse = useCallback(() => {
+    setIsCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('th_vault_sidebar_collapsed', String(next))
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next
+    })
+  }, [])
 
   useBodyScrollLock(mobileDrawerOpen)
 
@@ -247,20 +273,35 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   const [statusFilter, setStatusFilter] = useState('All Status')
   const [sortOrder, setSortOrder] = useState('Sort: Newest')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
+  const [openGalleryMenu, setOpenGalleryMenu] = useState<'artist' | 'status' | 'sort' | null>(
+    null
+  )
+  const galleryFilterRowRef = useRef<HTMLDivElement | null>(null)
   const [expandedProvenanceId, setExpandedProvenanceId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!openGalleryMenu) return
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        galleryFilterRowRef.current &&
+        !galleryFilterRowRef.current.contains(event.target as Node)
+      ) {
+        setOpenGalleryMenu(null)
+      }
+    }
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenGalleryMenu(null)
+    }
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEsc)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEsc)
+    }
+  }, [openGalleryMenu])
 
   // Certificate preview modal
   const [certPreviewWork, setCertPreviewWork] = useState<ApiArtwork | null>(null)
-
-  // Wallet filter state
-  const [walletFilter, setWalletFilter] = useState<
-    'ALL' | 'INCOMING' | 'OUTGOING' | 'ROYALTY_RECEIPTS'
-  >(() => {
-    const raw = searchParams.get('filter')?.toUpperCase()
-    if (raw === 'ROYALTY' || raw === 'ROYALTY_RECEIPTS') return 'ROYALTY_RECEIPTS'
-    if (raw === 'INCOMING' || raw === 'OUTGOING' || raw === 'ALL') return raw
-    return 'ALL'
-  })
 
   // Quotation split sub-tabs (PRD §6)
   const [quoteSubTab, setQuoteSubTab] = useState<'incoming' | 'outgoing'>('incoming')
@@ -529,17 +570,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     return items
   }, [portfolioData.ownedArtworks, artistFilter, statusFilter, sortOrder])
 
-  const filteredWalletTxs = useMemo(() => {
-    const list = portfolioData.walletSummary?.transactions || []
-    if (walletFilter === 'ALL') return list
-    return list.filter((tx) => tx.direction === walletFilter)
-  }, [portfolioData.walletSummary, walletFilter])
-
-  const walletDisplayCurrency =
-    (portfolioData.walletSummary?.transactions?.length ?? 0) > 0
-      ? portfolioData.walletSummary.currency || 'USDC'
-      : 'USDC'
-
   const pendingActionCount = useMemo(
     () =>
       quotations.filter(
@@ -724,65 +754,128 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     }
   }
 
-  const collectorInitials = getSidebarInitials(user?.username, user?.email, user?.fullName)
+  const collectorInitials = getCollectorInitials(user?.fullName, user?.username, user?.email)
   const activeTabLabel =
     SIDEBAR_ITEMS.find((i) => i.id === activeTab)?.label || 'Galleries'
 
   return (
-    <div className="min-h-screen bg-[#0B0B0B] text-white flex flex-col lg:flex-row">
-      {/* Left Sidebar (Desktop lg+) */}
-      <aside className="hidden lg:flex lg:w-72 border-r border-[#242424] bg-[#121212] px-6 py-8 flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto app-scroll-container">
+    <div
+      style={{ backgroundColor: 'var(--mv-bg)', color: 'var(--mv-fg)' }}
+      className="th-vault-shell min-h-screen flex flex-col md:flex-row"
+    >
+      {/* Left Sidebar (Desktop >= md) */}
+      <aside
+        style={{
+          backgroundColor: 'var(--mv-bg)',
+          borderRight: '1px solid var(--mv-line)',
+        }}
+        className={`th-mv-motion hidden md:flex ${
+          isCollapsed ? 'w-[72px] px-3' : 'w-[240px] px-5'
+        } py-6 flex-col justify-between shrink-0 sticky top-0 h-screen transition-[width,padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-40`}
+      >
+        <button
+          type="button"
+          onClick={toggleSidebarCollapse}
+          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!isCollapsed}
+          className="th-mv-collapse-btn hidden md:flex items-center justify-center absolute -right-3.5 top-7 z-30 w-7 h-7 rounded-full cursor-pointer transition-all duration-200"
+        >
+          <ChevronRight
+            className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isCollapsed ? 'rotate-0' : 'rotate-180'
+            }`}
+          />
+        </button>
+
         <div>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-serif text-[28px] leading-none font-normal tracking-tight text-white">
+          <div
+            className={`th-mv-motion flex items-center transition-all duration-300 ${
+              isCollapsed ? 'justify-center gap-0' : 'justify-between gap-2'
+            }`}
+          >
+            <h2
+              style={{ color: 'var(--mv-fg-title)' }}
+              className={`th-mv-motion text-[13px] font-medium tracking-[0.01em] leading-none whitespace-nowrap overflow-hidden transition-all duration-300 ${
+                isCollapsed
+                  ? 'opacity-0 max-w-0 max-h-0 pointer-events-none'
+                  : 'opacity-100 max-w-[140px] max-h-6'
+              }`}
+            >
               My Vault
             </h2>
-            <ThemeToggleSwitch />
+            <div className="shrink-0">
+              <ThemeToggleSwitch />
+            </div>
           </div>
 
-          <div className="mt-8 flex flex-col items-center text-center">
+          <div
+            style={{ borderBottom: '1px solid var(--mv-line)' }}
+            className="mt-5 pb-4 flex flex-col items-center text-center"
+          >
             <div
               aria-hidden="true"
               style={{
-                background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+                background: 'radial-gradient(circle at 30% 25%, #323232 0%, #161616 100%)',
+                borderColor: 'var(--mv-line)',
               }}
-              className="th-photo-scrim th-photo-keep w-20 h-20 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-lg tracking-[0.06em] text-[#f2f2f2] select-none"
+              className={`th-mv-motion th-photo-scrim th-photo-keep rounded-full mx-auto flex items-center justify-center border font-normal tracking-[0.04em] text-white/90 select-none transition-all duration-300 ${
+                isCollapsed ? 'w-10 h-10 text-[13px]' : 'w-14 h-14 text-[18px]'
+              }`}
             >
               {collectorInitials}
             </div>
 
-            <p className="text-sm font-medium text-white mt-3.5 max-w-full truncate">
-              {user?.fullName || user?.username || 'Collector'}
-            </p>
+            <div
+              className={`th-mv-motion w-full whitespace-nowrap overflow-hidden transition-all duration-200 ${
+                isCollapsed
+                  ? 'opacity-0 max-h-0 mt-0 pointer-events-none'
+                  : 'opacity-100 max-h-28 mt-3'
+              }`}
+            >
+              <p
+                style={{ color: 'var(--mv-fg)' }}
+                className="text-[13px] font-medium max-w-full truncate"
+              >
+                {user?.fullName || user?.username || 'Collector'}
+              </p>
 
-            <div className="mt-4 w-full rounded-xl border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
-              <div className="min-w-0">
-                <span className="block text-[9px] uppercase tracking-[0.16em] text-[#666666]">
+              <div className="mt-5 w-full text-left">
+                <span
+                  style={{ color: 'var(--mv-fg-micro)' }}
+                  className="block text-[9px] uppercase tracking-[0.12em] font-normal"
+                >
                   WALLET ADDRESS
                 </span>
-                <span className="block font-mono text-[11px] text-[#CCCCCC] truncate mt-0.5">
-                  {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
-                </span>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <span
+                    style={{ color: 'var(--mv-fg-key)' }}
+                    className="block font-mono text-[11px] truncate"
+                  >
+                    {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not connected'}
+                  </span>
+                  <button
+                    type="button"
+                    tabIndex={isCollapsed ? -1 : 0}
+                    disabled={!activeWalletKey}
+                    onClick={() =>
+                      activeWalletKey && handleCopyText('sidebar-wallet', activeWalletKey)
+                    }
+                    aria-label="Copy Stellar wallet address"
+                    style={{ color: 'var(--mv-fg-muted)' }}
+                    className="p-0.5 hover:opacity-100 opacity-90 transition-opacity cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+                  >
+                    {copiedKey === 'sidebar-wallet' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={!activeWalletKey}
-                onClick={() =>
-                  activeWalletKey && handleCopyText('sidebar-wallet', activeWalletKey)
-                }
-                aria-label="Copy Stellar wallet address"
-                className="p-1.5 rounded-lg text-[#888888] hover:text-white transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
-              >
-                {copiedKey === 'sidebar-wallet' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
             </div>
           </div>
 
-          <nav className="mt-8 space-y-1.5" aria-label="My Vault Navigation">
+          <nav className="mt-5 flex flex-col gap-2.5" aria-label="My Vault Navigation">
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon
               const isActive = activeTab === item.id
@@ -792,19 +885,46 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   key={item.id}
                   type="button"
                   onClick={() => navigateToTab(item.id)}
-                  className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-r-lg transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-gradient-to-r from-white/15 via-white/5 to-transparent border-l-2 border-white text-white font-medium'
-                      : 'border-l-2 border-transparent text-[#8C8C8C] hover:text-white hover:bg-white/[0.03] font-light'
+                  aria-label={isCollapsed ? item.label : undefined}
+                  className={`th-mv-nav-item group relative ${
+                    isActive ? 'is-active font-medium' : 'font-normal'
+                  } flex items-center border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)] ${
+                    isCollapsed
+                      ? 'w-11 h-11 mx-auto px-0 py-0 justify-center rounded-[12px]'
+                      : 'justify-between w-full px-4 py-3.5 rounded-[14px]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-3">
-                    <Icon className="w-4 h-4 shrink-0 stroke-[1.5]" />
-                    <span>{item.label}</span>
+                  <span
+                    className={`flex items-center min-w-0 ${
+                      isCollapsed ? 'justify-center gap-0' : 'gap-3.5'
+                    }`}
+                  >
+                    <Icon className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+                    <span
+                      className={`th-mv-nav-label text-[14px] tracking-[0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
+                        isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
                   </span>
                   {showBadge && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white text-black font-semibold">
+                    <span
+                      className={`th-mv-btn-solid rounded-full font-semibold flex items-center justify-center leading-none shrink-0 transition-all duration-200 ${
+                        isCollapsed
+                          ? 'absolute top-1 right-1 min-w-[16px] h-4 px-1 text-[9px]'
+                          : 'min-w-[20px] h-5 px-1.5 text-[10.5px]'
+                      }`}
+                    >
                       {pendingActionCount}
+                    </span>
+                  )}
+                  {isCollapsed && (
+                    <span
+                      role="tooltip"
+                      className="th-mv-tooltip pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-[6px] text-[11px] font-normal whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 z-50"
+                    >
+                      {item.label}
                     </span>
                   )}
                 </button>
@@ -813,201 +933,369 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           </nav>
         </div>
 
-        <div className="pt-8 border-t border-[#181818] text-[11px] text-[#737373]">
+        <div
+          style={{
+            borderTop: '1px solid var(--mv-line)',
+            color: 'var(--mv-fg-sub)',
+          }}
+          className="pt-4 text-[12px]"
+        >
           <button
             type="button"
             onClick={logout}
-            className="block hover:text-white transition-colors cursor-pointer"
+            aria-label={isCollapsed ? 'Sign Out' : undefined}
+            className={`th-mv-nav-item group relative flex items-center border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)] ${
+              isCollapsed
+                ? 'w-11 h-11 mx-auto px-0 py-0 justify-center rounded-[12px]'
+                : 'gap-3.5 w-full px-4 py-3 rounded-[14px]'
+            }`}
           >
-            Sign Out
+            <LogOut className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+            <span
+              className={`th-mv-nav-label text-[13px] tracking-[0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
+                isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+              }`}
+            >
+              Sign Out
+            </span>
+            {isCollapsed && (
+              <span
+                role="tooltip"
+                className="th-mv-tooltip pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-[6px] text-[11px] font-normal whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 z-50"
+              >
+                Sign Out
+              </span>
+            )}
           </button>
         </div>
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="th-mv-motion flex-1 min-w-0 flex flex-col transition-all duration-300">
         <header
-          style={{ backgroundColor: 'var(--bg-glass)' }}
-          className="border-b border-[#242424] backdrop-blur-md px-4 sm:px-8 lg:px-12 h-16 sm:h-20 flex items-center justify-between gap-3 sticky top-0 z-30"
+          style={{
+            backgroundColor: 'var(--mv-bg)',
+            borderBottom: '1px solid var(--mv-line)',
+          }}
+          className="px-4 sm:px-8 lg:px-10 h-14 flex items-center justify-between gap-3 sticky top-0 z-30"
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Open My Vault navigation drawer"
+              onClick={() => setMobileDrawerOpen((prev) => !prev)}
+              aria-label={mobileDrawerOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
               aria-expanded={mobileDrawerOpen}
-              className="hidden md:flex lg:hidden w-9 h-9 rounded-lg border border-[#242424] bg-[#121212] items-center justify-center text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
+              className="th-mv-collapse-btn flex md:hidden w-7 h-7 rounded-full items-center justify-center cursor-pointer shrink-0 mr-1 transition-all duration-200"
             >
-              <Menu className="w-4 h-4" />
+              <ChevronRight
+                className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  mobileDrawerOpen ? 'rotate-180' : 'rotate-0'
+                }`}
+              />
             </button>
-            <span className="text-[11px] uppercase tracking-[0.18em] text-[#737373] hidden sm:inline shrink-0">
-              MY VAULT /
+            <span
+              style={{ color: 'var(--mv-fg-sub)' }}
+              className="text-[12px] font-normal tracking-[0.01em] hidden sm:inline shrink-0"
+            >
+              My Vault
             </span>
-            <h1 className="text-sm sm:text-base font-light tracking-[0.06em] uppercase text-white truncate">
+            <span
+              style={{ color: 'var(--mv-fg-sub)' }}
+              className="text-[12px] hidden sm:inline shrink-0"
+            >
+              /
+            </span>
+            <h1
+              style={{ color: 'var(--mv-fg)' }}
+              className="text-[12px] font-medium tracking-[0.01em] truncate"
+            >
               {activeTabLabel}
             </h1>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {activeTab === 'profile' ? (
-              <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a]">
+              <span
+                style={{ color: 'var(--mv-fg-micro)' }}
+                className="font-mono text-[11px] uppercase tracking-[0.2em]"
+              >
                 Profile &amp; Security
               </span>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEntitlementRefreshNonce((n) => n + 1)
-                    void loadDashboardData(true)
-                  }}
-                  className="p-2 rounded-lg border border-[#242424] text-[#A3A3A3] hover:text-white hover:border-white transition-colors cursor-pointer"
-                  aria-label="Refresh My Vault data"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingData ? 'animate-spin' : ''}`} />
-                </button>
-                {activeTab === 'wallet' && (
-                  <div className="hidden sm:block">
-                    <WalletConnectButton
-                      connected={walletConnected}
-                      address={activeWalletKey}
-                      balanceXlm={xlmBalance}
-                      isWrongNetwork={isWrongNetwork}
-                      connecting={walletConnecting}
-                      onConnect={() => void connectWallet().catch(() => {})}
-                      onDisconnect={disconnectWallet}
-                    />
-                  </div>
-                )}
-              </>
-            )}
-            <div className="lg:hidden flex items-center">
+            ) : activeTab === 'wallet' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEntitlementRefreshNonce((n) => n + 1)
+                  void loadDashboardData(true)
+                }}
+                className="th-mv-btn-outline p-2 rounded-lg cursor-pointer"
+                aria-label="Refresh My Vault data"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingData ? 'animate-spin' : ''}`} />
+              </button>
+            ) : null}
+            <div className="md:hidden flex items-center">
               <ThemeToggleSwitch />
             </div>
           </div>
         </header>
 
         <main
-          className={`flex-1 bg-[#0B0B0B] ${
+          style={{ backgroundColor: 'var(--mv-bg)' }}
+          className={`flex-1 ${
             activeTab === 'profile' || activeTab === 'entitlement'
               ? 'py-4 sm:py-6 pb-20 md:pb-12'
-              : 'px-4 sm:px-8 lg:px-12 py-6 sm:py-8 pb-28 md:pb-16 space-y-6'
+              : 'px-4 sm:px-8 lg:px-10 py-6 pb-28 md:pb-16 space-y-6'
           }`}
         >
           {activeTab !== 'profile' && activeTab !== 'entitlement' && (
             <StellarNetworkAlert />
           )}
 
-          {activeTab !== 'profile' && activeTab !== 'entitlement' && apiError && (
-            <div className="border border-red-800/70 bg-red-950/40 rounded-xl px-4 py-3 text-xs text-red-300">
-              {apiError}
-            </div>
-          )}
+          {activeTab !== 'profile' &&
+            activeTab !== 'entitlement' &&
+            activeTab !== 'quotation' &&
+            apiError && (
+              <div className="border border-red-800/70 bg-red-950/40 rounded-xl px-4 py-3 text-xs text-red-300">
+                {apiError}
+              </div>
+            )}
 
-          {activeTab !== 'profile' && activeTab !== 'entitlement' && actionNotice && (
-            <div className="border border-emerald-800/60 bg-emerald-950/30 rounded-xl px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-              <span>{actionNotice}</span>
-            </div>
-          )}
+          {activeTab !== 'profile' &&
+            activeTab !== 'entitlement' &&
+            activeTab !== 'quotation' &&
+            actionNotice && (
+              <div className="border border-emerald-800/60 bg-emerald-950/30 rounded-xl px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{actionNotice}</span>
+              </div>
+            )}
 
-          {/* TAB 1: GALLERIES (Owned Artworks + ASK Toggle + Digital Certificate) */}
+          {/* TAB 1: GALLERIES (Hairline Bordered Dark Editorial) */}
           {activeTab === 'galleries' && (
-            <div className="space-y-6">
-              {/* 4-Metric Galleries Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#242424] border border-[#242424] rounded-xl overflow-hidden">
-                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
-                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+            <div>
+              {/* 4-Column Hairline Bordered Stats Strip */}
+              <div
+                style={{
+                  backgroundColor: 'var(--mv-border-stats)',
+                  border: '1px solid var(--mv-border-stats)',
+                }}
+                className="grid grid-cols-2 lg:grid-cols-4 gap-px rounded-none overflow-hidden"
+              >
+                <div
+                  style={{ backgroundColor: 'var(--mv-surface)' }}
+                  className="px-5 py-4"
+                >
+                  <p
+                    style={{ color: 'var(--mv-fg-micro)' }}
+                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                  >
                     TOTAL ARTISTS
                   </p>
-                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                  <p
+                    style={{ color: 'var(--mv-fg)' }}
+                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
+                  >
                     {galleriesMetrics.totalArtists}
                   </p>
-                  <p className="text-[11px] text-[#666666] mt-1">
-                    Artists in collection
+                  <p
+                    style={{ color: 'var(--mv-fg-sub)' }}
+                    className="text-[10.5px] font-normal mt-1"
+                  >
+                    Across your collection
                   </p>
                 </div>
 
-                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
-                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                <div
+                  style={{ backgroundColor: 'var(--mv-surface)' }}
+                  className="px-5 py-4"
+                >
+                  <p
+                    style={{ color: 'var(--mv-fg-micro)' }}
+                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                  >
                     TOTAL ARTWORKS
                   </p>
-                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                  <p
+                    style={{ color: 'var(--mv-fg)' }}
+                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
+                  >
                     {galleriesMetrics.totalArtworks}
                   </p>
-                  <p className="text-[11px] text-[#666666] mt-1">
-                    Works in vault
+                  <p
+                    style={{ color: 'var(--mv-fg-sub)' }}
+                    className="text-[10.5px] font-normal mt-1"
+                  >
+                    Across your collection
                   </p>
                 </div>
 
-                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
-                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                <div
+                  style={{ backgroundColor: 'var(--mv-surface)' }}
+                  className="px-5 py-4"
+                >
+                  <p
+                    style={{ color: 'var(--mv-fg-micro)' }}
+                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                  >
                     AVG. HOLDING PERIOD
                   </p>
-                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                  <p
+                    style={{ color: 'var(--mv-fg)' }}
+                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
+                  >
                     {galleriesMetrics.avgHoldingPeriod}
                   </p>
-                  <p className="text-[11px] text-[#666666] mt-1">
-                    Collection tenure
+                  <p
+                    style={{ color: 'var(--mv-fg-sub)' }}
+                    className="text-[10.5px] font-normal mt-1"
+                  >
+                    Weighted average
                   </p>
                 </div>
 
-                <div className="bg-[#121212] px-5 py-4 sm:px-6 sm:py-5">
-                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#737373]">
+                <div
+                  style={{ backgroundColor: 'var(--mv-surface)' }}
+                  className="px-5 py-4"
+                >
+                  <p
+                    style={{ color: 'var(--mv-fg-micro)' }}
+                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                  >
                     LAST ACQUISITION
                   </p>
-                  <p className="text-2xl font-light text-white font-mono tabular-nums mt-2">
+                  <p
+                    style={{ color: 'var(--mv-fg)' }}
+                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
+                  >
                     {galleriesMetrics.lastAcquisition}
                   </p>
-                  <p className="text-[11px] text-[#666666] mt-1">
-                    Acquisition date
+                  <p
+                    style={{ color: 'var(--mv-fg-sub)' }}
+                    className="text-[10.5px] font-normal mt-1"
+                  >
+                    Latest acquisition
                   </p>
                 </div>
               </div>
 
-              {/* Filter Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-4 border border-[#242424] bg-[#121212] p-4 rounded-xl">
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <select
-                    value={artistFilter}
-                    onChange={(e) => setArtistFilter(e.target.value)}
-                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
-                  >
-                    {artistOptions.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
+              {/* Right-Aligned Hairline Filter Pills Row */}
+              <div
+                ref={galleryFilterRowRef}
+                className="flex flex-wrap items-center justify-end gap-2 mt-4 mb-6"
+              >
+                {(
+                  [
+                    {
+                      id: 'artist' as const,
+                      ariaLabel: 'Filter by artist',
+                      value: artistFilter,
+                      display: artistFilter,
+                      options: artistOptions.map((opt) => ({ value: opt, label: opt })),
+                      onSelect: setArtistFilter,
+                    },
+                    {
+                      id: 'status' as const,
+                      ariaLabel: 'Filter by ASK status',
+                      value: statusFilter,
+                      display:
+                        statusFilter === 'ACTIVE'
+                          ? 'ASK Active'
+                          : statusFilter === 'INACTIVE'
+                            ? 'ASK Inactive'
+                            : 'All Status',
+                      options: [
+                        { value: 'All Status', label: 'All Status' },
+                        { value: 'ACTIVE', label: 'ASK Active' },
+                        { value: 'INACTIVE', label: 'ASK Inactive' },
+                      ],
+                      onSelect: setStatusFilter,
+                    },
+                    {
+                      id: 'sort' as const,
+                      ariaLabel: 'Sort artworks',
+                      value: sortOrder,
+                      display: sortOrder,
+                      options: [
+                        { value: 'Sort: Newest', label: 'Sort: Newest' },
+                        { value: 'Sort: Title A-Z', label: 'Sort: Title A-Z' },
+                      ],
+                      onSelect: setSortOrder,
+                    },
+                  ] as const
+                ).map((menu) => {
+                  const isMenuOpen = openGalleryMenu === menu.id
+                  return (
+                    <div key={menu.id} className="relative inline-block">
+                      <button
+                        type="button"
+                        aria-label={menu.ariaLabel}
+                        aria-haspopup="listbox"
+                        aria-expanded={isMenuOpen}
+                        onClick={() =>
+                          setOpenGalleryMenu((prev) => (prev === menu.id ? null : menu.id))
+                        }
+                        className="th-mv-pill rounded-full px-3.5 py-1.5 text-[11px] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{menu.display}</span>
+                        <ChevronDown
+                          style={{ color: 'var(--mv-fg-micro)' }}
+                          className={`w-3 h-3 transition-transform duration-150 ${
+                            isMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
 
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
-                  >
-                    <option value="All Status">All ASK Status</option>
-                    <option value="ACTIVE">ASK Active</option>
-                    <option value="INACTIVE">ASK Inactive</option>
-                  </select>
+                      {isMenuOpen && (
+                        <div
+                          role="listbox"
+                          aria-label={menu.ariaLabel}
+                          style={{
+                            backgroundColor: 'var(--mv-surface-alt)',
+                            border: '1px solid var(--mv-border-pill)',
+                          }}
+                          className="absolute right-0 top-[calc(100%+6px)] z-30 min-w-[160px] rounded-xl p-1"
+                        >
+                          {menu.options.map((opt) => {
+                            const selected = menu.value === opt.value
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  menu.onSelect(opt.value)
+                                  setOpenGalleryMenu(null)
+                                }}
+                                style={
+                                  selected
+                                    ? undefined
+                                    : { color: 'var(--mv-fg-muted)' }
+                                }
+                                className={`w-full text-left px-3 py-1.5 rounded-lg text-[11px] cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'th-mv-btn-solid font-medium'
+                                    : 'hover:bg-white/[0.04]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
 
-                  <select
-                    value={sortOrder}
-                    onChange={(e) => setSortOrder(e.target.value)}
-                    className="bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-white"
-                  >
-                    <option>Sort: Newest</option>
-                    <option>Sort: Title A-Z</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-2">
+                <div className="th-mv-pill rounded-full p-0.5 flex items-center gap-0.5">
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
-                    className={`p-2 rounded-lg border cursor-pointer ${
-                      viewMode === 'grid'
-                        ? 'border-white bg-white text-black'
-                        : 'border-[#222222] text-[#888888]'
+                    style={viewMode === 'grid' ? undefined : { color: 'var(--mv-fg-micro)' }}
+                    className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                      viewMode === 'grid' ? 'th-mv-btn-solid' : 'hover:opacity-100 opacity-80'
                     }`}
                     aria-label="Grid view"
                   >
@@ -1016,10 +1304,9 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => setViewMode('list')}
-                    className={`p-2 rounded-lg border cursor-pointer ${
-                      viewMode === 'list'
-                        ? 'border-white bg-white text-black'
-                        : 'border-[#222222] text-[#888888]'
+                    style={viewMode === 'list' ? undefined : { color: 'var(--mv-fg-micro)' }}
+                    className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                      viewMode === 'list' ? 'th-mv-btn-solid' : 'hover:opacity-100 opacity-80'
                     }`}
                     aria-label="List view"
                   >
@@ -1030,13 +1317,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
               {/* Owned Collection Grid / List */}
               {filteredArtworks.length === 0 ? (
-                <div className="border border-[#1F1F1F] bg-[#080808] rounded-xl p-12 text-center space-y-3">
-                  <p className="text-sm font-light text-[#888888]">
+                <div className="th-mv-card rounded-none p-12 text-center space-y-3">
+                  <p style={{ color: 'var(--mv-fg-muted)' }} className="text-sm font-light">
                     No artworks currently held in your My Vault collection.
                   </p>
                   <Link
                     to="/artists"
-                    className="inline-block rounded-lg border border-white px-5 py-2 text-xs uppercase tracking-wider text-white hover:bg-white hover:text-black transition-colors"
+                    className="th-mv-btn-outline inline-block rounded-none px-5 py-2 text-xs uppercase tracking-wider"
                   >
                     Browse Public Exhibitions
                   </Link>
@@ -1060,71 +1347,113 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       work.certificateStatus || work.certificate?.status || 'VERIFIED'
                     const isCertPending =
                       certStatus === 'PENDING_ISSUANCE' || certStatus === 'PROCESSING'
+                    const canShowQuotationBtn =
+                      canCreateQuotation && !work.isLockedForTransaction
                     return (
                       <div
                         key={work.id}
-                        className="border border-[#242424] bg-[#121212] rounded-none overflow-hidden flex flex-col justify-between"
+                        className={`th-mv-card rounded-none p-4 flex ${
+                          viewMode === 'list'
+                            ? 'flex-col md:flex-row gap-5'
+                            : 'flex-col justify-between'
+                        }`}
                       >
-                        <div>
+                        <div className={viewMode === 'list' ? 'md:w-72 shrink-0' : ''}>
                           <Link
                             to={`/artworks/${work.id}`}
                             onMouseEnter={() => prefetchArtwork(work.id)}
-                            className="th-art-mat block bg-white p-4 sm:p-5 rounded-none group"
+                            className="th-art-mat block bg-white p-3.5 rounded-none group"
                           >
-                            <div className="overflow-hidden bg-[#121212]">
+                            <div className="overflow-hidden bg-[#111111] rounded-none">
                               <img
                                 src={resolveMediaUrl(work.imageUrl)}
                                 alt={work.title}
                                 loading="eager"
                                 decoding="async"
-                                className="w-full aspect-[4/3] object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                                className="w-full aspect-[4/3] object-cover rounded-none transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                               />
                             </div>
                           </Link>
+                        </div>
 
-                          <div className="p-5 space-y-4">
-                            <div className="space-y-2">
-                              <div className="flex items-baseline justify-between gap-3">
-                                <h3 className="text-sm font-medium text-white truncate">
+                        <div className="flex-1 flex flex-col justify-between min-w-0">
+                          <div>
+                            <div className={viewMode === 'list' ? '' : 'mt-4'}>
+                              <div className="flex items-baseline gap-2 min-w-0">
+                                <h3
+                                  style={{ color: 'var(--mv-fg)' }}
+                                  className="text-[15px] font-medium truncate"
+                                >
                                   {work.title}
                                 </h3>
-                                <span className="text-xs font-mono text-[#737373] shrink-0 tabular-nums">
+                                <span
+                                  style={{ color: 'var(--mv-fg-muted)' }}
+                                  className="text-[12px] font-normal shrink-0 tabular-nums"
+                                >
                                   {work.year}
                                 </span>
                               </div>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs text-[#888888] truncate">
-                                  {work.artist?.name}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+
+                              <p
+                                style={{ color: 'var(--mv-fg-artist)' }}
+                                className="text-[12px] truncate mt-0.5"
+                              >
+                                {work.artist?.name}
+                              </p>
+
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-none border text-[9px] font-medium tracking-[0.08em] uppercase whitespace-nowrap ${
+                                    work.isLockedForTransaction
+                                      ? 'border-amber-500/25 bg-amber-950/40 text-amber-400/90'
+                                      : 'border-emerald-500/25 bg-emerald-950/40 text-emerald-400/90'
+                                  }`}
+                                >
+                                  {ownershipBadgeText}
+                                </span>
+                                {isCertPending && (
                                   <span
-                                    className={`px-2 py-0.5 rounded-lg border text-[9px] uppercase tracking-[0.12em] whitespace-nowrap ${
-                                      work.isLockedForTransaction
-                                        ? 'border-amber-700/70 bg-amber-950/50 text-amber-300'
-                                        : 'border-emerald-800/70 bg-emerald-950/40 text-emerald-300'
-                                    }`}
+                                    style={{
+                                      border: '1px solid var(--mv-border)',
+                                      color: 'var(--mv-fg-muted)',
+                                    }}
+                                    className="inline-block px-2 py-0.5 rounded-none text-[9px] font-medium tracking-[0.08em] uppercase"
                                   >
-                                    {ownershipBadgeText}
+                                    CERTIFICATE PENDING
                                   </span>
-                                  {isCertPending && (
-                                    <span className="px-2 py-0.5 rounded-lg border border-[#444444] bg-[#141414] text-[#CCCCCC] text-[9px] uppercase tracking-[0.12em]">
-                                      CERTIFICATE PENDING
-                                    </span>
-                                  )}
-                                </div>
+                                )}
                               </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 text-[11px] border-t border-[#181818] pt-3">
-                              <div>
-                                <span className="text-[#666666] block">Certificate (SEP-41)</span>
-                                <span className="font-mono text-[#CCCCCC]">
+                            <div
+                              style={{ borderTop: '1px solid var(--mv-line)' }}
+                              className="mt-4 pt-3.5 grid grid-cols-2 gap-3"
+                            >
+                              <div className="min-w-0">
+                                <span
+                                  style={{ color: 'var(--mv-fg-micro)' }}
+                                  className="block text-[10px] font-normal"
+                                >
+                                  Certificate (SEP-41)
+                                </span>
+                                <span
+                                  style={{ color: 'var(--mv-fg-meta)' }}
+                                  className="font-mono text-[11px] mt-1 block truncate"
+                                >
                                   {work.certificate?.certificateId || 'Pending'}
                                 </span>
                               </div>
                               <div className="text-right">
-                                <span className="text-[#666666] block">Acquired Date</span>
-                                <span className="text-[#CCCCCC]">
+                                <span
+                                  style={{ color: 'var(--mv-fg-micro)' }}
+                                  className="block text-[10px] font-normal"
+                                >
+                                  Acquired Date
+                                </span>
+                                <span
+                                  style={{ color: 'var(--mv-fg-meta)' }}
+                                  className="text-[11px] mt-1 block"
+                                >
                                   {formatShortDate(
                                     work.acquisitionDate ||
                                       work.certificate?.ownershipTransferDate ||
@@ -1134,13 +1463,25 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                               </div>
                             </div>
 
-                            {/* ASK Toggle (Protected against Active Transaction Lock) */}
-                            <div className="flex items-center justify-between gap-3 border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 rounded-lg">
-                              <div className="min-w-0">
-                                <span className="text-[8.5px] uppercase tracking-[0.11em] text-[#737373] leading-tight block">
+                            {/* SECONDARY ASK INQUIRY Block */}
+                            <div
+                              style={{
+                                backgroundColor: 'var(--mv-bg)',
+                                border: '1px solid var(--mv-border-card)',
+                              }}
+                              className="mt-3.5 rounded-none px-3 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span
+                                  style={{ color: 'var(--mv-fg-muted)' }}
+                                  className="text-[8.5px] uppercase tracking-[0.07em] leading-tight block"
+                                >
                                   SECONDARY ASK INQUIRY
                                 </span>
-                                <span className="text-xs text-white mt-0.5 block">
+                                <span
+                                  style={{ color: 'var(--mv-fg)' }}
+                                  className="text-[11px] font-medium mt-0.5 block"
+                                >
                                   {work.askStatus}
                                 </span>
                               </div>
@@ -1148,10 +1489,10 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                 type="button"
                                 disabled={work.isLockedForTransaction || askBusyId === work.id}
                                 onClick={() => void handleToggleAsk(work)}
-                                className={`px-3 py-1.5 rounded-lg text-[10px] uppercase tracking-[0.12em] border transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                                className={`rounded-none px-3 py-1.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                                   work.askStatus === 'ACTIVE'
-                                    ? 'bg-white text-black border-white font-medium'
-                                    : 'bg-[#0B0B0B] text-[#A3A3A3] border-[#323232] hover:text-white'
+                                    ? 'th-mv-btn-solid'
+                                    : 'th-mv-btn-outline'
                                 }`}
                               >
                                 {work.isLockedForTransaction ? (
@@ -1160,30 +1501,48 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                     Locked
                                   </span>
                                 ) : work.askStatus === 'ACTIVE' ? (
-                                  'Set INACTIVE'
+                                  'SET INACTIVE'
                                 ) : (
-                                  'Set ACTIVE'
+                                  'SET ACTIVE'
                                 )}
                               </button>
                             </div>
 
                             {isProvenanceExpanded && work.maskedProvenance && (
-                              <div className="border border-[#242424] bg-[#0B0B0B] rounded-lg p-3.5 space-y-2 text-[11px]">
-                                <p className="text-[9px] uppercase tracking-[0.16em] text-[#737373]">
+                              <div
+                                style={{
+                                  backgroundColor: 'var(--mv-bg)',
+                                  border: '1px solid var(--mv-border-card)',
+                                }}
+                                className="mt-3.5 rounded-none p-3.5 space-y-2 text-[11px]"
+                              >
+                                <p
+                                  style={{ color: 'var(--mv-fg-micro)' }}
+                                  className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                                >
                                   OWNERSHIP HISTORY TIMELINE
                                 </p>
                                 {work.maskedProvenance.map((node, i) => (
                                   <div
                                     key={`${work.id}-prov-${i}`}
-                                    className="flex justify-between border-b border-[#141414] pb-1.5 last:border-0"
+                                    style={{ borderBottom: '1px solid var(--mv-line)' }}
+                                    className="flex justify-between pb-1.5 last:border-b-0"
                                   >
                                     <div>
-                                      <span className="text-white block">{node.label}</span>
-                                      <span className="text-[10px] text-[#666666]">
+                                      <span style={{ color: 'var(--mv-fg)' }} className="block">
+                                        {node.label}
+                                      </span>
+                                      <span
+                                        style={{ color: 'var(--mv-fg-sub)' }}
+                                        className="text-[10px]"
+                                      >
                                         {node.sublabel}
                                       </span>
                                     </div>
-                                    <span className="font-mono text-[#A3A3A3]">
+                                    <span
+                                      style={{ color: 'var(--mv-fg-muted)' }}
+                                      className="font-mono"
+                                    >
                                       {formatShortDate(node.timestamp)}
                                     </span>
                                   </div>
@@ -1191,249 +1550,109 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                               </div>
                             )}
                           </div>
-                        </div>
 
-                        <div className="px-5 pb-5 flex flex-wrap gap-2">
-                          {work.certificate && (
-                            <button
-                              type="button"
-                              onClick={() => setCertPreviewWork(work)}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 bg-white text-black py-2 px-3 rounded-lg text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer"
-                            >
-                              <Award className="w-3.5 h-3.5" />
-                              <span>Certificate &amp; Download</span>
-                            </button>
-                          )}
-                          {canCreateQuotation && !work.isLockedForTransaction && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFlowModalState({
-                                  isOpen: true,
-                                  initialArtwork: work,
-                                  initialQuotation: null,
-                                  initialMode: 'create',
-                                })
-                              }
-                              className="border border-white/40 rounded-lg py-2 px-3 text-[11px] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
-                            >
-                              Create Quotation
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedProvenanceId(isProvenanceExpanded ? null : work.id)
-                            }
-                            className="border border-[#333333] rounded-lg py-2 px-3 text-[11px] text-[#CCCCCC] hover:text-white hover:border-white transition-colors cursor-pointer"
-                          >
-                            {isProvenanceExpanded ? 'Hide Provenance' : 'Provenance'}
-                          </button>
+                          <div>
+                            {(work.certificate || canShowQuotationBtn) && (
+                              <div className="flex items-stretch gap-2 mt-3.5">
+                                {work.certificate && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCertPreviewWork(work)}
+                                    className="th-mv-btn-solid rounded-none flex-[1.45] h-9 px-2.5 min-w-0 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Award className="w-3 h-3 shrink-0" />
+                                    <span>Certificate &amp; Download</span>
+                                  </button>
+                                )}
+                                {canShowQuotationBtn && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFlowModalState({
+                                        isOpen: true,
+                                        initialArtwork: work,
+                                        initialQuotation: null,
+                                        initialMode: 'create',
+                                      })
+                                    }
+                                    className="th-mv-btn-outline rounded-none flex-1 h-9 px-2.5 min-w-0 text-[10.5px] cursor-pointer whitespace-nowrap"
+                                  >
+                                    Create Quotation
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            <div className="mt-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedProvenanceId(isProvenanceExpanded ? null : work.id)
+                                }
+                                className="th-mv-btn-outline rounded-none h-9 px-4 text-[10.5px] cursor-pointer whitespace-nowrap"
+                              >
+                                {isProvenanceExpanded ? 'Hide Provenance' : 'Provenance'}
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     )
                   })}
                 </div>
               )}
+
+              {(apiError || actionNotice) && (
+                <div>
+                  <div
+                    role="alert"
+                    aria-live="polite"
+                    className={`inline-flex w-fit max-w-full items-center gap-2 mt-3 px-3 py-2 rounded-[4px] border transition-opacity duration-200 ${
+                      apiError
+                        ? theme === 'light'
+                          ? 'border-red-500/30 bg-red-50 text-red-700'
+                          : 'border-red-500/25 bg-red-500/[0.06] text-red-400/90'
+                        : theme === 'light'
+                          ? 'border-emerald-500/30 bg-emerald-50 text-emerald-700'
+                          : 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-400/90'
+                    }`}
+                  >
+                    {apiError ? (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    )}
+                    <span className="text-[11.5px] leading-snug font-normal tracking-[0.01em]">
+                      {apiError || actionNotice}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (apiError) setApiError(null)
+                        else setActionNotice(null)
+                      }}
+                      aria-label="Dismiss alert"
+                      className="ml-1.5 text-current opacity-50 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* TAB 2: WALLET (PRD §6 Balances + History Filters) */}
+          {/* TAB 2: WALLET */}
           {activeTab === 'wallet' && (
-            <div className="space-y-6 sm:space-y-8">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    TOTAL LEDGER BALANCE
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-light text-white font-mono tabular-nums mt-2">
-                    {formatUsdc(portfolioData.walletSummary.totalBalance)}{' '}
-                    <span className="text-sm text-[#888888]">
-                      {walletDisplayCurrency}
-                    </span>
-                  </p>
-                </div>
-
-                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    AVAILABLE BALANCE (SETTLED)
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-light text-emerald-300 font-mono tabular-nums mt-2">
-                    {formatUsdc(portfolioData.walletSummary.availableBalance)}{' '}
-                    <span className="text-sm text-[#888888]">
-                      {walletDisplayCurrency}
-                    </span>
-                  </p>
-                </div>
-
-                <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                    PENDING ESCROW / RETRYABLE
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-light text-amber-300 font-mono tabular-nums mt-2">
-                    {formatUsdc(portfolioData.walletSummary.pendingBalance)}{' '}
-                    <span className="text-sm text-[#888888]">
-                      {walletDisplayCurrency}
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="border border-[#242424] bg-[#121212] rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                      CONNECTED FREIGHTER TESTNET WALLET
-                    </p>
-                    <span
-                      className={`text-[9px] font-mono uppercase px-2 py-0.5 rounded-lg border ${
-                        isWrongNetwork
-                          ? 'border-red-700/70 text-red-300'
-                          : walletConnected
-                            ? 'border-emerald-700/60 text-emerald-300'
-                            : 'border-[#2A2A2A] text-[#737373]'
-                      }`}
-                    >
-                      {isWrongNetwork
-                        ? 'Wrong Network'
-                        : walletConnected
-                          ? 'Testnet Connected'
-                          : 'Offline'}
-                    </span>
-                  </div>
-                  <p className="text-lg font-mono tabular-nums text-white">
-                    {xlmBalance ? `${xlmBalance} XLM` : 'Wallet Offline'}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[11px] font-mono text-[#737373] break-all">
-                      {activeWalletKey || 'No Stellar public key bound to this Collector account'}
-                    </p>
-                    {activeWalletKey && (
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText('wallet-card', activeWalletKey)}
-                        className="text-[10px] text-[#A3A3A3] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
-                      >
-                        {copiedKey === 'wallet-card' ? (
-                          <Check className="w-3 h-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3 h-3" />
-                        )}
-                        <span>{copiedKey === 'wallet-card' ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={updatingWalletBinding || walletConnecting}
-                    onClick={() => void handleConnectAndSaveFreighterWallet()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white text-black px-4 py-2 text-[11px] font-medium hover:bg-[#E2E2E2] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <Wallet className="w-3.5 h-3.5" />
-                    <span>
-                      {updatingWalletBinding || walletConnecting
-                        ? 'Syncing...'
-                        : activeWalletKey
-                          ? 'Update Freighter'
-                          : 'Bind Freighter'}
-                    </span>
-                  </button>
-                  {walletConnected && (
-                    <button
-                      type="button"
-                      onClick={disconnectWallet}
-                      className="rounded-full border border-[#333333] px-3.5 py-2 text-[11px] text-[#888888] hover:text-white cursor-pointer"
-                    >
-                      Disconnect
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="border border-[#242424] bg-[#121212] rounded-xl p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <h2 className="text-xs uppercase tracking-[0.18em] text-white">
-                    TRANSACTION HISTORY
-                  </h2>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ['ALL', 'All'],
-                        ['INCOMING', 'Incoming'],
-                        ['OUTGOING', 'Outgoing'],
-                        ['ROYALTY_RECEIPTS', 'Royalty Receipts'],
-                      ] as const
-                    ).map(([filterKey, label]) => (
-                      <button
-                        key={filterKey}
-                        type="button"
-                        onClick={() => setWalletFilter(filterKey)}
-                        className={`px-3 py-1.5 rounded-lg text-[11px] border transition-colors cursor-pointer ${
-                          walletFilter === filterKey
-                            ? 'bg-white text-black border-white font-medium'
-                            : 'border-[#262626] text-[#888888] hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {filteredWalletTxs.length === 0 ? (
-                  <p className="text-xs text-[#737373] py-6 text-center">
-                    No matching Stellar wallet records for this filter yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#1A1A1A]">
-                    {filteredWalletTxs.map((row) => {
-                      const explorer = buildStellarExpertTxUrl(
-                        row.txHash,
-                        stellarConfig.explorerTxBaseUrl
-                      )
-                      return (
-                        <div
-                          key={row.id}
-                          className="py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs"
-                        >
-                          <div>
-                            <p className="text-white">{row.label}</p>
-                            <p className="text-[11px] text-[#737373] font-mono mt-0.5">
-                              {row.orderId} · {formatShortDate(row.date)} · {row.status}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <span
-                              className={`font-mono font-medium ${
-                                row.direction === 'OUTGOING'
-                                  ? 'text-[#CCCCCC]'
-                                  : 'text-emerald-300'
-                              }`}
-                            >
-                              {row.direction === 'OUTGOING' ? '-' : '+'}
-                              {formatUsdc(row.amount)} {row.currency}
-                            </span>
-                            {explorer && (
-                              <a
-                                href={explorer}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] text-[#A3A3A3] hover:text-white underline"
-                              >
-                                <span>Explorer</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+            <VaultWalletView
+              key={userId || 'anon'}
+              portfolioData={portfolioData}
+              userId={userId}
+              copiedKey={copiedKey}
+              onCopyText={handleCopyText}
+              updatingWalletBinding={updatingWalletBinding}
+              onConnectAndBind={handleConnectAndSaveFreighterWallet}
+              onReload={() => loadDashboardData(true)}
+            />
           )}
 
           {/* TAB 3: ENTITLEMENT (collector-dashboard-v3 minimal monochrome) */}
@@ -1441,10 +1660,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             <EntitlementView
               refreshNonce={entitlementRefreshNonce}
               fallbackCurrency="USDC"
-              onViewWalletRoyalties={() => {
-                setWalletFilter('ROYALTY_RECEIPTS')
-                navigateToTab('wallet', 'filter=ROYALTY_RECEIPTS')
-              }}
+              onViewWalletRoyalties={() => navigateToTab('wallet', 'filter=ROYALTIES')}
             />
           )}
 
@@ -1967,93 +2183,169 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   )}
                 </div>
               )}
+
+              {(apiError || actionNotice) && (
+                <div>
+                  <div
+                    role="alert"
+                    aria-live="polite"
+                    className={`inline-flex w-fit max-w-full items-center gap-2 mt-3 px-3 py-2 rounded-[4px] border transition-opacity duration-200 ${
+                      apiError
+                        ? theme === 'light'
+                          ? 'border-red-500/30 bg-red-50 text-red-700'
+                          : 'border-red-500/25 bg-red-500/[0.06] text-red-400/90'
+                        : theme === 'light'
+                          ? 'border-emerald-500/30 bg-emerald-50 text-emerald-700'
+                          : 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-400/90'
+                    }`}
+                  >
+                    {apiError ? (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    )}
+                    <span className="text-[11.5px] leading-snug font-normal tracking-[0.01em]">
+                      {apiError || actionNotice}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (apiError) setApiError(null)
+                        else setActionNotice(null)
+                      }}
+                      aria-label="Dismiss alert"
+                      className="ml-1.5 text-current opacity-50 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* PROFILE & SELF-SERVICE ACCOUNT SECURITY (profile-v5 design) */}
           {activeTab === 'profile' && (
-            <ProfileSecurityView saveBarLeftOffsetClassName="left-0 lg:left-72" />
+            <ProfileSecurityView saveBarLeftOffsetClassName="left-0 lg:left-[240px]" />
           )}
         </main>
       </div>
 
-      {/* Tablet (md to lg) My Vault Slide-Over Drawer (desktop uses sidebar; mobile uses Dynamic Island) */}
-      {mobileDrawerOpen &&
-        typeof document !== 'undefined' &&
+      {/* Mobile (< md) Animated Slide-Over Sidebar Drawer */}
+      {typeof document !== 'undefined' &&
         createPortal(
           <div
             role="dialog"
-            aria-modal="true"
+            aria-modal={mobileDrawerOpen}
+            aria-hidden={!mobileDrawerOpen}
             aria-label="My Vault Navigation Drawer"
-            className="th-modal-backdrop hidden md:flex lg:hidden fixed inset-0 z-50 overflow-hidden overscroll-none bg-black/80 backdrop-blur-sm"
-            onClick={() => setMobileDrawerOpen(false)}
+            className={`th-vault-shell th-mv-motion md:hidden fixed inset-0 z-50 overflow-hidden overscroll-none transition-opacity duration-300 ${
+              mobileDrawerOpen
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none'
+            }`}
           >
+            <div
+              onClick={() => setMobileDrawerOpen(false)}
+              className={`th-mv-motion absolute inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity duration-300 ${
+                mobileDrawerOpen ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+
             <aside
               onClick={(e) => e.stopPropagation()}
-              className="w-[300px] max-w-[85vw] h-[100dvh] bg-[#121212] border-r border-[#242424] flex flex-col overflow-hidden shadow-2xl"
+              style={{
+                backgroundColor: 'var(--mv-bg)',
+                borderRight: '1px solid var(--mv-line)',
+              }}
+              className={`th-mv-motion fixed inset-y-0 left-0 z-50 w-[240px] max-w-[85vw] flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                mobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+              }`}
             >
-              <div className="shrink-0 flex items-center justify-between px-6 py-5 border-b border-[#242424]">
-                <h2 className="font-serif text-[24px] leading-none font-normal tracking-tight text-white">
+              <div
+                style={{ borderBottom: '1px solid var(--mv-line)' }}
+                className="shrink-0 flex items-center justify-between px-5 py-4"
+              >
+                <h2
+                  style={{ color: 'var(--mv-fg-title)' }}
+                  className="text-[13px] font-medium tracking-[0.01em] leading-none"
+                >
                   My Vault
                 </h2>
                 <div className="flex items-center gap-2">
                   <ThemeToggleSwitch />
                   <button
                     type="button"
+                    tabIndex={mobileDrawerOpen ? 0 : -1}
                     onClick={() => setMobileDrawerOpen(false)}
                     aria-label="Close My Vault navigation drawer"
-                    className="w-8 h-8 rounded-lg border border-[#242424] flex items-center justify-center text-[#A3A3A3] hover:text-white hover:border-white cursor-pointer"
+                    className="th-mv-collapse-btn w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-all duration-200"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
               <div
                 data-lenis-prevent
-                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5"
               >
-                <div className="flex flex-col items-center text-center">
+                <div
+                  style={{ borderBottom: '1px solid var(--mv-line)' }}
+                  className="pb-4 flex flex-col items-center text-center"
+                >
                   <div
                     aria-hidden="true"
                     style={{
-                      background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+                      background: 'radial-gradient(circle at 30% 25%, #323232 0%, #161616 100%)',
+                      borderColor: 'var(--mv-line)',
                     }}
-                    className="th-photo-scrim th-photo-keep w-16 h-16 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-base tracking-[0.06em] text-[#f2f2f2] select-none"
+                    className="th-photo-scrim th-photo-keep w-14 h-14 rounded-full mx-auto flex items-center justify-center border text-[18px] font-normal tracking-[0.04em] text-white/90 select-none"
                   >
                     {collectorInitials}
                   </div>
-                  <p className="text-sm font-medium text-white mt-3 max-w-full truncate">
+                  <p
+                    style={{ color: 'var(--mv-fg)' }}
+                    className="text-[13px] font-medium mt-3 max-w-full truncate"
+                  >
                     {user?.fullName || user?.username || 'Collector'}
                   </p>
-                  <div className="mt-3 w-full rounded-xl border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
-                    <div className="min-w-0">
-                      <span className="block text-[9px] uppercase tracking-[0.16em] text-[#666666]">
-                        WALLET ADDRESS
-                      </span>
-                      <span className="block font-mono text-[11px] text-[#CCCCCC] truncate mt-0.5">
-                        {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!activeWalletKey}
-                      onClick={() =>
-                        activeWalletKey && handleCopyText('drawer-wallet', activeWalletKey)
-                      }
-                      aria-label="Copy Stellar wallet address"
-                      className="p-1.5 rounded-lg text-[#888888] hover:text-white transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+                  <div className="mt-5 w-full text-left">
+                    <span
+                      style={{ color: 'var(--mv-fg-micro)' }}
+                      className="block text-[9px] uppercase tracking-[0.12em] font-normal"
                     >
-                      {copiedKey === 'drawer-wallet' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                      WALLET ADDRESS
+                    </span>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <span
+                        style={{ color: 'var(--mv-fg-key)' }}
+                        className="block font-mono text-[11px] truncate"
+                      >
+                        {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not connected'}
+                      </span>
+                      <button
+                        type="button"
+                        tabIndex={mobileDrawerOpen ? 0 : -1}
+                        disabled={!activeWalletKey}
+                        onClick={() =>
+                          activeWalletKey && handleCopyText('drawer-wallet', activeWalletKey)
+                        }
+                        aria-label="Copy Stellar wallet address"
+                        style={{ color: 'var(--mv-fg-muted)' }}
+                        className="p-0.5 hover:opacity-100 opacity-90 transition-opacity cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+                      >
+                        {copiedKey === 'drawer-wallet' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <nav className="mt-6 space-y-1.5" aria-label="Mobile My Vault Navigation">
+                <nav className="mt-5 flex flex-col gap-2.5" aria-label="Mobile My Vault Navigation">
                   {SIDEBAR_ITEMS.map((item) => {
                     const Icon = item.icon
                     const isActive = activeTab === item.id
@@ -2062,22 +2354,23 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       <button
                         key={item.id}
                         type="button"
+                        tabIndex={mobileDrawerOpen ? 0 : -1}
                         onClick={() => {
                           navigateToTab(item.id)
                           setMobileDrawerOpen(false)
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-xs rounded-r-lg transition-all cursor-pointer ${
-                          isActive
-                            ? 'bg-gradient-to-r from-white/15 via-white/5 to-transparent border-l-2 border-white text-white font-medium'
-                            : 'border-l-2 border-transparent text-[#8C8C8C] hover:text-white hover:bg-white/[0.03] font-light'
-                        }`}
+                        className={`th-mv-nav-item group relative ${
+                          isActive ? 'is-active font-medium' : 'font-normal'
+                        } flex items-center justify-between w-full px-4 py-3.5 rounded-[14px] border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)]`}
                       >
-                        <span className="inline-flex items-center gap-3">
-                          <Icon className="w-4 h-4 shrink-0 stroke-[1.5]" />
-                          <span>{item.label}</span>
+                        <span className="flex items-center gap-3.5 min-w-0">
+                          <Icon className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+                          <span className="th-mv-nav-label text-[14px] tracking-[0.01em] whitespace-nowrap truncate">
+                            {item.label}
+                          </span>
                         </span>
                         {showBadge && (
-                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white text-black font-semibold">
+                          <span className="th-mv-btn-solid min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-semibold flex items-center justify-center leading-none shrink-0">
                             {pendingActionCount}
                           </span>
                         )}
@@ -2087,16 +2380,23 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 </nav>
               </div>
 
-              <div className="shrink-0 px-6 py-5 border-t border-[#181818] text-[11px]">
+              <div
+                style={{ borderTop: '1px solid var(--mv-line)' }}
+                className="shrink-0 px-5 py-4 text-[12px]"
+              >
                 <button
                   type="button"
+                  tabIndex={mobileDrawerOpen ? 0 : -1}
                   onClick={() => {
                     setMobileDrawerOpen(false)
                     logout()
                   }}
-                  className="text-[#737373] hover:text-white transition-colors cursor-pointer"
+                  className="th-mv-nav-item group relative flex items-center gap-3.5 w-full px-4 py-3 rounded-[14px] border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)]"
                 >
-                  Sign Out
+                  <LogOut className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+                  <span className="th-mv-nav-label text-[13px] tracking-[0.01em] truncate">
+                    Sign Out
+                  </span>
                 </button>
               </div>
             </aside>
@@ -2133,9 +2433,10 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               <div
                 aria-hidden="true"
                 style={{
-                  background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
+                  background: 'radial-gradient(circle at 30% 25%, #323232 0%, #161616 100%)',
+                  borderColor: 'rgba(255, 255, 255, 0.08)',
                 }}
-                className="th-photo-scrim th-photo-keep w-10 h-10 rounded-full border border-[#2C2C2C] flex items-center justify-center font-mono text-xs text-[#f2f2f2] shrink-0 select-none"
+                className="th-photo-scrim th-photo-keep w-10 h-10 rounded-full border flex items-center justify-center text-[12px] font-normal tracking-[0.04em] text-white/90 shrink-0 select-none"
               >
                 {collectorInitials}
               </div>
@@ -2189,19 +2490,15 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               ) : (
                 <button
                   type="button"
-                  disabled={walletConnecting}
                   onClick={() => {
-                    void connectWallet()
-                      .then(() => close())
-                      .catch(() => {})
+                    close()
+                    navigateToTab('wallet')
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[#D4D4D4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Wallet className="w-4 h-4 stroke-[1.75]" />
-                    <span>
-                      {walletConnecting ? 'Connecting Freighter...' : 'Connect Stellar Wallet'}
-                    </span>
+                    <span>Open Wallet</span>
                   </span>
                 </button>
               )}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  AlertCircle,
   AlertTriangle,
   Award,
   Check,
@@ -12,12 +13,12 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
   UserCheck,
   Wallet,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
+import { useTheme } from '../context/useTheme'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import type { EscrowAccountCheckResult } from '../features/wallet/StellarWalletContextObject'
@@ -32,7 +33,6 @@ import type {
   ApiArtwork,
   ApiBuyerSearchResult,
   ApiQuotation,
-  ApiQuotationBreakdown,
   ApiTransaction,
   ShippingFeeRecipient,
 } from '../types/api'
@@ -142,6 +142,7 @@ export default function QuotationFlowModal({
   onPaymentVerified,
 }: QuotationFlowModalProps) {
   const { user } = useAuth()
+  const { theme } = useTheme()
   const {
     connected,
     address,
@@ -217,14 +218,8 @@ export default function QuotationFlowModal({
   const [currency, setCurrency] = useState<'XLM' | 'USDC'>('USDC')
   const [expirationDate, setExpirationDate] = useState(() => defaultFutureDateInput(14))
   const [additionalTerms, setAdditionalTerms] = useState(
-    'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
+    DEFAULT_ADDITIONAL_TERMS
   )
-
-  const [previewState, setPreviewState] = useState<{
-    key: string
-    data: ApiQuotationBreakdown
-  } | null>(null)
-  const [loadingPreview, setLoadingPreview] = useState(false)
 
   // Step 2 & 3 interactive states
   const [submitIntent, setSubmitIntent] = useState<'DRAFT' | 'SEND' | 'ACCEPT' | null>(null)
@@ -232,6 +227,7 @@ export default function QuotationFlowModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copiedLink, setCopiedLink] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
+  const [copiedParty, setCopiedParty] = useState<'seller' | 'buyer' | null>(null)
 
   // Stellar wallet / checkout states for Step 3
   const [trustlineReady, setTrustlineReady] = useState(false)
@@ -275,8 +271,6 @@ export default function QuotationFlowModal({
     normalizedShippingNum < 0
       ? 0
       : normalizedShippingNum
-
-  const previewRequestKey = `${resolvedArtworkId}:${agreedPrice}:${effectiveShippingFee}:${shippingFeeRecipient}:${currency}`
 
   const populateFormFromDraft = (draft: ApiQuotation) => {
     setEditingDraft(draft)
@@ -390,59 +384,6 @@ export default function QuotationFlowModal({
     }
   }, [isOpen, step, activeQuotation, buyerSearchQuery, resolvedArtworkId, canCreateQuotation, buyerRequestKey])
 
-  // Step 1 Auto-Calculated Smart Contract Preview Bar (debounced 250ms)
-  useEffect(() => {
-    if (!isOpen || step !== 1 || activeQuotation || !canCreateQuotation) return
-    const numPrice = Number(agreedPrice)
-
-    if (!resolvedArtworkId || !Number.isFinite(numPrice) || numPrice <= 0) {
-      return
-    }
-
-    let active = true
-    const timer = window.setTimeout(() => {
-      setLoadingPreview(true)
-      void quotationsApi
-        .previewBreakdown({
-          artworkId: resolvedArtworkId,
-          agreedPrice: numPrice,
-          shippingFee: effectiveShippingFee,
-          shippingFeeRecipient,
-          currency,
-          isGalleryCollab: false,
-          sellerSplitPct: 100,
-          gallerySplitPct: 0,
-          settlementMode: 'IMMEDIATE',
-        })
-        .then((bd) => {
-          if (active) setPreviewState({ key: previewRequestKey, data: bd })
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setLoadingPreview(false)
-        })
-    }, 250)
-
-    return () => {
-      active = false
-      window.clearTimeout(timer)
-    }
-  }, [
-    isOpen,
-    step,
-    activeQuotation,
-    resolvedArtworkId,
-    agreedPrice,
-    effectiveShippingFee,
-    shippingFeeRecipient,
-    currency,
-    previewRequestKey,
-    canCreateQuotation,
-  ])
-
-  const liveBreakdownPreview =
-    previewState && previewState.key === previewRequestKey ? previewState.data : null
-
   // Stellar pre-checks on Step 3
   const issuerPublicKey = stellarConfig.thWalletPublicKey
   const validIssuerKey = /^G[A-Z2-7]{55}$/.test(issuerPublicKey || '')
@@ -554,14 +495,14 @@ export default function QuotationFlowModal({
     }
     const numPrice = Number(agreedPrice)
     if (!Number.isFinite(numPrice) || numPrice <= 0) {
-      setErrorMsg('Please enter a valid Agreed Purchase Price.')
+      setErrorMsg('Please enter a valid Agreed Price.')
       return
     }
     if (
       shippingFee.trim() !== '' &&
       (!Number.isFinite(Number(shippingFee)) || Number(shippingFee) < 0)
     ) {
-      setErrorMsg('Shipment Price must be a valid number >= 0.')
+      setErrorMsg('Shipping Costs must be a valid number >= 0.')
       return
     }
     if (!expirationDate) {
@@ -674,6 +615,12 @@ export default function QuotationFlowModal({
     navigator.clipboard?.writeText(activeQuotation.quotationCode)
     setCopiedCode(true)
     window.setTimeout(() => setCopiedCode(false), 1800)
+  }
+
+  const handleCopyPartyAddress = (party: 'seller' | 'buyer', walletAddress: string) => {
+    navigator.clipboard?.writeText(walletAddress)
+    setCopiedParty(party)
+    window.setTimeout(() => setCopiedParty(null), 1800)
   }
 
   const handleBuyerAcceptOffer = async () => {
@@ -900,7 +847,9 @@ export default function QuotationFlowModal({
             exit={{ opacity: 0, y: 8, scale: 0.99 }}
             transition={FAST_MUSEUM_TRANSITION}
             onClick={(e) => e.stopPropagation()}
-            className="relative flex flex-col lg:flex-row w-[95vw] lg:w-full max-w-5xl max-h-[92dvh] lg:max-h-[90dvh] lg:h-[min(860px,90dvh)] bg-[#0B0B0B] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl my-auto"
+            className={`relative flex flex-col lg:flex-row ${
+              step === 3 ? 'w-[96vw] max-w-[1200px]' : 'w-[95vw] max-w-5xl'
+            } lg:w-full max-h-[92dvh] lg:max-h-[90dvh] lg:h-[min(860px,90dvh)] bg-[#0B0B0B] border border-[#242424] rounded-2xl overflow-hidden shadow-2xl my-auto`}
           >
             <div
               data-lenis-prevent
@@ -1070,9 +1019,11 @@ export default function QuotationFlowModal({
 
               <div
                 data-lenis-prevent
-                className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain px-5 sm:px-8 pb-6 sm:pb-8"
+                className={`lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain ${
+                  step === 3 ? 'px-5 sm:px-6' : 'px-5 sm:px-8'
+                } pb-6 sm:pb-8`}
               >
-                {errorMsg && (
+                {errorMsg && step !== 1 && (
                 <div className="mt-5 border border-red-800/70 bg-red-950/35 px-4 py-3 rounded-lg text-xs text-red-200 flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                   <span className="whitespace-pre-line">{errorMsg}</span>
@@ -1114,6 +1065,7 @@ export default function QuotationFlowModal({
                           setSelectedArtworkId(e.target.value)
                           setSelectedBuyer(null)
                           setBuyerSearchQuery('')
+                          if (errorMsg) setErrorMsg(null)
                         }}
                         className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
                       >
@@ -1141,6 +1093,7 @@ export default function QuotationFlowModal({
                           setBuyerSearchQuery(e.target.value)
                           setSelectedBuyer(null)
                           setBuyerDropdownOpen(true)
+                          if (errorMsg) setErrorMsg(null)
                         }}
                         placeholder="Search Buyer by name, username, or email"
                         className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg pl-10 pr-28 py-3 text-xs text-white focus:outline-none focus:border-white"
@@ -1172,6 +1125,7 @@ export default function QuotationFlowModal({
                                   setSelectedBuyer(b)
                                   setBuyerSearchQuery(`${b.fullName} (${b.email})`)
                                   setBuyerDropdownOpen(false)
+                                  if (errorMsg) setErrorMsg(null)
                                 }}
                                 className="w-full text-left px-4 py-2.5 hover:bg-[#171717] flex items-center justify-between gap-3 transition-colors cursor-pointer"
                               >
@@ -1202,11 +1156,11 @@ export default function QuotationFlowModal({
                     </div>
                   </div>
 
-                  {/* Agreed Purchase Price + Expiry Date */}
+                  {/* Agreed Price + Expiry Date */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2 space-y-1.5">
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
-                        Agreed Purchase Price
+                        Agreed Price
                       </label>
                       <div className="flex items-stretch bg-[#0B0B0B] border border-[#242424] rounded-lg overflow-hidden focus-within:border-white">
                         <input
@@ -1214,7 +1168,10 @@ export default function QuotationFlowModal({
                           step="0.01"
                           min="0"
                           value={agreedPrice}
-                          onChange={(e) => setAgreedPrice(e.target.value)}
+                          onChange={(e) => {
+                            setAgreedPrice(e.target.value)
+                            if (errorMsg) setErrorMsg(null)
+                          }}
                           placeholder="0.00"
                           className="flex-1 min-w-0 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
                         />
@@ -1223,7 +1180,10 @@ export default function QuotationFlowModal({
                             <button
                               key={unit}
                               type="button"
-                              onClick={() => setCurrency(unit)}
+                              onClick={() => {
+                                setCurrency(unit)
+                                if (errorMsg) setErrorMsg(null)
+                              }}
                               className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
                                 currency === unit
                                   ? 'bg-white text-black font-semibold'
@@ -1245,17 +1205,20 @@ export default function QuotationFlowModal({
                         type="date"
                         required
                         value={expirationDate}
-                        onChange={(e) => setExpirationDate(e.target.value)}
+                        onChange={(e) => {
+                          setExpirationDate(e.target.value)
+                          if (errorMsg) setErrorMsg(null)
+                        }}
                         className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-3 text-xs font-mono text-white focus:outline-none focus:border-white"
                       />
                     </div>
                   </div>
 
-                  {/* Shipment Price / Shipping Fee + XLM / USDC Option */}
-                  <div className="space-y-2.5">
+                  {/* Shipping Costs + XLM / USDC Option */}
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
-                        Shipment Price / Shipping Fee
+                        Shipping Costs
                       </label>
                       <span className="text-[10px] text-[#666666]">
                         Excluded from Royalty &amp; Platform Fee %
@@ -1267,7 +1230,10 @@ export default function QuotationFlowModal({
                         step="0.01"
                         min="0"
                         value={shippingFee}
-                        onChange={(e) => setShippingFee(e.target.value)}
+                        onChange={(e) => {
+                          setShippingFee(e.target.value)
+                          if (errorMsg) setErrorMsg(null)
+                        }}
                         placeholder="0.00"
                         className="flex-1 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
                       />
@@ -1276,7 +1242,10 @@ export default function QuotationFlowModal({
                           <button
                             key={unit}
                             type="button"
-                            onClick={() => setCurrency(unit)}
+                            onClick={() => {
+                              setCurrency(unit)
+                              if (errorMsg) setErrorMsg(null)
+                            }}
                             className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
                               currency === unit
                                 ? 'bg-white text-black font-semibold'
@@ -1288,143 +1257,10 @@ export default function QuotationFlowModal({
                         ))}
                       </div>
                     </div>
-
-                    {effectiveShippingFee > 0 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-                        {(
-                          [
-                            {
-                              value: 'SELLER' as const,
-                              title: 'Allocated to Seller',
-                              desc: 'Included in Seller on-chain settlement',
-                            },
-                            {
-                              value: 'PLATFORM' as const,
-                              title: 'Handled by Tove Heritage',
-                              desc: 'Retained in Treasury / Escrow wallet',
-                            },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => setShippingFeeRecipient(opt.value)}
-                            className={`text-left border rounded-lg px-3 py-2 transition-colors cursor-pointer ${
-                              shippingFeeRecipient === opt.value
-                                ? 'border-white bg-[#161616]'
-                                : 'border-[#242424] bg-[#0B0B0B] hover:border-[#444444]'
-                            }`}
-                          >
-                            <span className="block text-[11px] text-white font-medium">
-                              {opt.title}
-                            </span>
-                            <span className="block text-[10px] text-[#737373] mt-0.5">
-                              {opt.desc}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Live Read-Only Auto-Calculated Preview Bar (Soroban) */}
-                  {(loadingPreview || liveBreakdownPreview) && (
-                    <div className="border border-[#242424] bg-[#161616] rounded-xl p-4 space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-[#A3A3A3]">
-                          <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
-                          <span>Smart Contract Auto-Calculated Breakdown</span>
-                        </span>
-                        {loadingPreview && (
-                          <span className="text-[10px] font-mono text-[#737373]">
-                            Syncing...
-                          </span>
-                        )}
-                      </div>
-                      {liveBreakdownPreview && (
-                        <>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-[11px] font-mono">
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                1. Artwork Price
-                              </span>
-                              <span className="text-white">
-                                {formatUsdc(liveBreakdownPreview.artworkPrice)} {currency}
-                              </span>
-                            </div>
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                2. Shipment Fee (
-                                {liveBreakdownPreview.shippingFeeRecipient === 'PLATFORM'
-                                  ? 'Treasury'
-                                  : 'Seller'}
-                                )
-                              </span>
-                              <span className="text-white">
-                                {formatUsdc(liveBreakdownPreview.shippingFee)} {currency}
-                              </span>
-                            </div>
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                3. Artist Royalty ({liveBreakdownPreview.artistRoyaltyPercent.toFixed(1)}%)
-                              </span>
-                              <span className="text-[#E5E5E5]">
-                                {formatUsdc(liveBreakdownPreview.artistRoyaltyAmount)} {currency}
-                              </span>
-                            </div>
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                4. Collector Royalty ({liveBreakdownPreview.collectorRoyaltyPercent.toFixed(2)}%)
-                              </span>
-                              <span className="text-[#E5E5E5]">
-                                {formatUsdc(liveBreakdownPreview.totalCollectorRoyalties)} {currency}
-                              </span>
-                            </div>
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                5. Platform Fee ({liveBreakdownPreview.platformFeePercent.toFixed(0)}%)
-                              </span>
-                              <span className="text-[#E5E5E5]">
-                                {formatUsdc(liveBreakdownPreview.platformFee)} {currency}
-                              </span>
-                            </div>
-                            <div className="bg-[#0B0B0B] border border-[#242424] rounded-lg p-2.5">
-                              <span className="block text-[9px] font-sans uppercase text-[#737373]">
-                                6. Gas Fee (Live)
-                              </span>
-                              <span className="text-[#A3A3A3]">
-                                ~{liveBreakdownPreview.gasFeeEstimate.toFixed(5)} XLM
-                              </span>
-                            </div>
-                          </div>
-                          <div className="bg-[#0B0B0B] border border-[#10B981]/50 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono">
-                            <span className="text-[10px] font-sans uppercase tracking-[0.16em] text-[#10B981]">
-                              Total Payment (Excl. Shipping from Royalties)
-                            </span>
-                            <span className="text-sm text-[#10B981] font-medium">
-                              {formatUsdc(liveBreakdownPreview.totalPayment)} {currency}
-                            </span>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Additional Terms */}
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#737373]">
-                      Additional Terms (Optional)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={additionalTerms}
-                      onChange={(e) => setAdditionalTerms(e.target.value)}
-                      className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3.5 py-2.5 text-xs text-[#CCCCCC] focus:outline-none focus:border-white resize-none"
-                    />
                   </div>
 
                   {/* Explicit Action Choice: Save as Draft vs Send Quotation */}
-                  <div className="pt-2 space-y-3 border-t border-[#1A1A1A]">
+                  <div className="pt-4 space-y-3 border-t border-[#1A1A1A]">
                     <p className="text-[11px] text-[#737373] leading-relaxed">
                       Save as a private draft to edit before sending, or send immediately to notify the designated Collector.
                     </p>
@@ -1456,6 +1292,33 @@ export default function QuotationFlowModal({
                         Cancel
                       </button>
                     </div>
+
+                    {errorMsg && (
+                      <div>
+                        <div
+                          role="alert"
+                          aria-live="polite"
+                          className={`inline-flex w-fit max-w-full items-center gap-2 mt-3 px-3 py-2 rounded-[4px] border transition-opacity duration-200 ${
+                            theme === 'light'
+                              ? 'border-red-500/30 bg-red-50 text-red-700'
+                              : 'border-red-500/25 bg-red-500/[0.06] text-red-400/90'
+                          }`}
+                        >
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                          <span className="text-[11.5px] leading-snug font-normal tracking-[0.01em] whitespace-pre-line">
+                            {errorMsg}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setErrorMsg(null)}
+                            aria-label="Dismiss alert"
+                            className="ml-1.5 text-current opacity-50 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1624,7 +1487,92 @@ export default function QuotationFlowModal({
               )}
 
               {/* ==================== STEP 3: PAYMENT STATUS ==================== */}
-              {step === 3 && activeQuotation && quotationBreakdown && (
+              {step === 3 && activeQuotation && quotationBreakdown && (() => {
+                const sellerName =
+                  activeQuotation.seller?.fullName ||
+                  activeQuotation.sellerArtist?.name ||
+                  activeQuotation.artwork.artist?.name ||
+                  'Tove Heritage Seller'
+                const sellerAddress =
+                  activeQuotation.seller?.stellarPublicKey ||
+                  (activeQuotation.sellerId &&
+                  user?.id === activeQuotation.sellerId &&
+                  connected &&
+                  address
+                    ? address
+                    : null) ||
+                  activeQuotation.sellerArtist?.stellarPublicKey ||
+                  activeQuotation.sellerWalletAddress ||
+                  activeTx?.sellerWallet ||
+                  null
+
+                const buyerName =
+                  activeQuotation.buyer.fullName ||
+                  activeQuotation.buyer.email ||
+                  'Collector Buyer'
+                const buyerAddress =
+                  activeQuotation.buyer.stellarPublicKey ||
+                  activeTx?.buyerWallet ||
+                  (isBuyerViewer && connected && address ? address : null) ||
+                  null
+
+                const shipmentNote =
+                  quotationBreakdown.shippingFee > 0
+                    ? quotationBreakdown.shippingFeeRecipient === 'PLATFORM'
+                      ? 'Handled by Tove Heritage'
+                      : 'Allocated to Seller'
+                    : 'No Shipment Fee'
+
+                const step3Rows: Array<{
+                  label: string
+                  note?: string
+                  amount: string
+                  ticker: string
+                  primary?: boolean
+                  mutedValue?: boolean
+                }> = [
+                  {
+                    label: '1. Artwork Price',
+                    amount: formatUsdc(quotationBreakdown.agreedPrice),
+                    ticker: quotationBreakdown.currency,
+                    primary: true,
+                  },
+                  {
+                    label: '2. Shipment Fee',
+                    note: `(${shipmentNote})`,
+                    amount: formatUsdc(quotationBreakdown.shippingFee),
+                    ticker: quotationBreakdown.currency,
+                  },
+                  {
+                    label: '3. Artist Royalty',
+                    note: `(Auto · ${quotationBreakdown.artistRoyaltyPercent.toFixed(2)}%)`,
+                    amount: formatUsdc(quotationBreakdown.artistRoyaltyAmount),
+                    ticker: quotationBreakdown.currency,
+                  },
+                  {
+                    label: '4. Collector Royalty',
+                    note: `(Auto · ${quotationBreakdown.collectorRoyaltyPercent.toFixed(2)}%${
+                      quotationBreakdown.isPrimarySale ? ' · Primary' : ''
+                    })`,
+                    amount: formatUsdc(quotationBreakdown.collectorRoyaltyAmount),
+                    ticker: quotationBreakdown.currency,
+                  },
+                  {
+                    label: '5. Platform Fee',
+                    note: `(Auto · ${quotationBreakdown.platformFeePercent.toFixed(2)}%)`,
+                    amount: formatUsdc(quotationBreakdown.platformFeeAmount),
+                    ticker: quotationBreakdown.currency,
+                  },
+                  {
+                    label: '6. Gas Fee',
+                    note: '(Live Stellar Network)',
+                    amount: `~${quotationBreakdown.gasFeeEstimate.toFixed(5)}`,
+                    ticker: 'XLM',
+                    mutedValue: true,
+                  },
+                ]
+
+                return (
                 <div className="mt-6 space-y-5">
                   <div>
                     <h3 className="text-lg font-light text-white tracking-wide">
@@ -1635,10 +1583,10 @@ export default function QuotationFlowModal({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                    {/* Left sub-column: Same Quotation Card */}
-                    <div className="xl:col-span-6 bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 sm:p-5 space-y-4">
-                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E1E1E]">
+                  <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4 lg:gap-3 xl:gap-4 items-start">
+                    {/* Left Card: Quotation Meta + Parties + Soroban Breakdown */}
+                    <div className="bg-[#0B0B0B] border border-[#242424] rounded-2xl p-4 lg:p-3.5 xl:p-4 space-y-3.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#242424]">
                         <div className="min-w-0">
                           <span className="font-mono text-[11px] text-[#A3A3A3]">
                             {activeQuotation.quotationCode}
@@ -1647,29 +1595,163 @@ export default function QuotationFlowModal({
                             {activeQuotation.artwork.title}
                           </p>
                         </div>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[#2E2E2E] text-[#CCCCCC]">
+                        <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full border border-[#242424] text-[#CCCCCC] whitespace-nowrap shrink-0">
                           {activeQuotation.settlementMode}
                         </span>
                       </div>
 
-                      <QuotationBreakdownTable breakdown={quotationBreakdown} compact />
+                      {/* Parties (Seller & Buyer) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-[6px] bg-[#111111] border border-[#242424]">
+                        <div className="min-w-0">
+                          <span className="block text-[9px] uppercase tracking-[0.12em] text-[#737373]">
+                            SELLER
+                          </span>
+                          <p className="text-[12px] font-medium text-white truncate mt-1">
+                            {sellerName}
+                          </p>
+                          <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                            <span
+                              title={sellerAddress || 'Not connected'}
+                              className="font-mono text-[10.5px] text-[#A3A3A3] truncate"
+                            >
+                              {sellerAddress ? shortenStellarKey(sellerAddress) : 'Not connected'}
+                            </span>
+                            {sellerAddress && (
+                              <button
+                                type="button"
+                                title="Copy full address"
+                                aria-label="Copy seller Stellar address"
+                                onClick={() => handleCopyPartyAddress('seller', sellerAddress)}
+                                className="text-[#737373] hover:text-white transition-colors shrink-0 cursor-pointer"
+                              >
+                                {copiedParty === 'seller' ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <span className="block text-[9px] uppercase tracking-[0.12em] text-[#737373]">
+                            BUYER
+                          </span>
+                          <p className="text-[12px] font-medium text-white truncate mt-1">
+                            {buyerName}
+                          </p>
+                          <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                            <span
+                              title={buyerAddress || 'Not connected'}
+                              className="font-mono text-[10.5px] text-[#A3A3A3] truncate"
+                            >
+                              {buyerAddress ? shortenStellarKey(buyerAddress) : 'Not connected'}
+                            </span>
+                            {buyerAddress && (
+                              <button
+                                type="button"
+                                title="Copy full address"
+                                aria-label="Copy buyer Stellar address"
+                                onClick={() => handleCopyPartyAddress('buyer', buyerAddress)}
+                                className="text-[#737373] hover:text-white transition-colors shrink-0 cursor-pointer"
+                              >
+                                {copiedParty === 'buyer' ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Soroban Smart Contract Breakdown */}
+                      <div className="border border-[#242424] bg-[#111111] rounded-[6px] p-3.5 sm:p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#242424]">
+                          <span className="inline-flex items-center gap-1.5 text-[9.5px] uppercase tracking-[0.14em] text-[#A3A3A3]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span>Soroban Smart Contract Breakdown</span>
+                          </span>
+                          <span className="text-[9.5px] font-mono text-[#737373] uppercase whitespace-nowrap">
+                            {quotationBreakdown.isPrimarySale
+                              ? 'Primary Sale'
+                              : 'Secondary Resale'}
+                          </span>
+                        </div>
+
+                        <dl className="mt-2">
+                          {step3Rows.map((row) => (
+                            <div
+                              key={row.label}
+                              className="flex items-baseline justify-between gap-4 py-1.5"
+                            >
+                              <dt
+                                className={`min-w-0 flex-1 text-left text-[11.5px] leading-snug ${
+                                  row.primary ? 'text-[#E5E5E5]' : 'text-[#A3A3A3]'
+                                }`}
+                              >
+                                <span>{row.label}</span>
+                                {row.note && (
+                                  <span className="text-[10.5px] font-mono text-[#737373] ml-1.5">
+                                    {row.note}
+                                  </span>
+                                )}
+                              </dt>
+                              <dd
+                                className={`shrink-0 text-right font-mono text-[12px] font-medium tabular-nums whitespace-nowrap ${
+                                  row.mutedValue ? 'text-[#CCCCCC]' : 'text-white'
+                                }`}
+                              >
+                                {row.amount}
+                                <span className="text-[10.5px] text-[#888888] ml-1 font-normal">
+                                  {row.ticker}
+                                </span>
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+
+                        <div className="border-t border-[#242424] mt-3 pt-3.5">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#E5E5E5] whitespace-nowrap">
+                              TOTAL PAYMENT
+                            </span>
+                            <span className="text-right font-mono text-[18px] font-semibold text-emerald-400 tabular-nums whitespace-nowrap leading-none">
+                              {formatUsdc(quotationBreakdown.totalPayment)}
+                              <span className="text-[12px] font-medium ml-1">
+                                {quotationBreakdown.currency}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-1.5">
+                            <span className="text-[10.5px] text-[#737373]">
+                              On-chain atomic split
+                            </span>
+                            <span className="text-right font-mono text-[10.5px] text-[#888888] tabular-nums whitespace-nowrap">
+                              + ~{quotationBreakdown.gasFeeEstimate.toFixed(5)} XLM Gas Fee
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
-                    {/* Right sub-column: Current Payment Panel */}
-                    <div className="xl:col-span-6 bg-[#0D0D0D] border border-[#262626] rounded-2xl p-4 sm:p-5 space-y-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] uppercase tracking-[0.18em] text-[#888888]">
-                          Current Payment
+                    {/* Right Card: Current Payment Panel */}
+                    <div className="bg-[#0B0B0B] border border-[#242424] rounded-2xl p-4 lg:p-3.5 xl:p-4 space-y-3 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5 xl:gap-2 mb-0.5">
+                        <span className="text-[9px] sm:text-[9.5px] lg:text-[8.5px] xl:text-[10px] font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] lg:tracking-[0.02em] xl:tracking-[0.09em] text-[#888888] whitespace-nowrap shrink-0">
+                          CURRENT PAYMENT
                         </span>
                         {isPaymentVerified ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/60 text-[#10B981] text-[10px] font-mono uppercase">
+                          <span className="inline-flex items-center gap-1 sm:gap-1.5 lg:gap-1 xl:gap-1.5 px-2 sm:px-2.5 lg:px-1.5 xl:px-2.5 py-0.5 xl:py-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-400 text-[8.5px] sm:text-[9px] lg:text-[7.5px] xl:text-[9px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.06em] lg:tracking-[0.01em] xl:tracking-[0.06em] whitespace-nowrap shrink-0">
                             <CheckCircle2 className="w-3 h-3" />
-                            <span>Payment Verified</span>
+                            <span>PAYMENT VERIFIED</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#F59E0B] text-[10px] font-mono uppercase">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
-                            <span>Waiting for payment</span>
+                          <span className="inline-flex items-center gap-1 sm:gap-1.5 lg:gap-1 xl:gap-1.5 px-2 sm:px-2.5 lg:px-1.5 xl:px-2.5 py-0.5 xl:py-1 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-400 text-[8.5px] sm:text-[9px] lg:text-[7.5px] xl:text-[9px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.06em] lg:tracking-[0.01em] xl:tracking-[0.06em] whitespace-nowrap shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                            <span>WAITING FOR PAYMENT</span>
                           </span>
                         )}
                       </div>
@@ -1845,12 +1927,12 @@ export default function QuotationFlowModal({
                           )}
                         </div>
                       ) : (
-                        <div className="space-y-4 text-xs">
-                          <div className="border border-[#242424] bg-[#0B0B0B] rounded-xl p-4 space-y-2">
+                        <div className="space-y-3 text-xs">
+                          <div className="border border-[#242424] bg-[#111111] rounded-xl p-4 space-y-2">
                             <p className="text-[#CCCCCC] leading-relaxed">
                               Awaiting Stellar Testnet payment from{' '}
                               <span className="text-white font-medium">
-                                {activeQuotation.buyer.fullName}
+                                {buyerName}
                               </span>{' '}
                               ({activeQuotation.buyer.email}).
                             </p>
@@ -1896,7 +1978,8 @@ export default function QuotationFlowModal({
                     </div>
                   </div>
                 </div>
-              )}
+                )
+              })()}
 
               {/* ==================== STEP 4: SETTLEMENT & DIGITAL CERTIFICATE ==================== */}
               {step === 4 && activeQuotation && quotationBreakdown && (

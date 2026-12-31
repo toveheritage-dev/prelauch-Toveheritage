@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { useAuth } from '../context/useAuth'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import { authApi, profileApi } from '../services/heritageApi'
@@ -14,7 +13,7 @@ interface ProfileSnapshot {
 }
 
 interface ProfileSecurityViewProps {
-  /** Extra left offset class for the fixed bottom Save Bar when rendered next to a desktop sidebar (e.g. "left-0 lg:left-72"). */
+  /** Kept for compatibility with layout wrappers; inline Save Changes button replaces the old fixed bottom bar. */
   saveBarLeftOffsetClassName?: string
   /** Callback fired after profile fields save cleanly. */
   onSaved?: (user: ApiUser) => void
@@ -36,23 +35,29 @@ function deriveSnapshot(user: ApiUser | null): ProfileSnapshot {
   }
 }
 
-function getTwoLetterInitials(username: string): string {
-  const cleaned = username.trim().replace(/^@+/, '')
-  const segments = cleaned
-    .split(/[._-]+/)
-    .map((part) => part.replace(/[^a-zA-Z0-9]/g, ''))
-    .filter(Boolean)
+function getCollectorInitials(
+  fullName?: string | null,
+  username?: string | null,
+  email?: string | null
+): string {
+  const candidates = [fullName, username, email?.split('@')[0]]
+  for (const raw of candidates) {
+    const cleaned = (raw || '').trim().replace(/^@+/, '')
+    if (!cleaned) continue
+    const segments = cleaned
+      .split(/[._\s-]+/)
+      .map((part) => part.replace(/[^a-zA-Z0-9]/g, ''))
+      .filter(Boolean)
 
-  if (segments.length >= 2) {
-    return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
+    if (segments.length >= 2) {
+      return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
+    }
   }
 
-  const flat = cleaned.replace(/[^a-zA-Z0-9]/g, '')
-  if (flat.length >= 2) {
-    return flat.slice(0, 2).toUpperCase()
-  }
-  if (flat.length === 1) {
-    return `${flat}${flat}`.toUpperCase()
+  for (const raw of candidates) {
+    const flat = (raw || '').trim().replace(/[^a-zA-Z0-9]/g, '')
+    if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
+    if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
   }
   return 'TH'
 }
@@ -81,13 +86,10 @@ function isValidContactLink(value: string): boolean {
   }
 }
 
-const MONO_FONT_FAMILY =
-  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace'
-const SANS_FONT_FAMILY =
-  '-apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif'
+const UNDERLINE_INPUT_CLASS =
+  'w-full bg-transparent border-0 border-b rounded-none px-0 pb-2.5 text-[14px] outline-none transition-[border-color] duration-200 [border-bottom-color:var(--mv-border-btn,rgba(255,255,255,0.12))] focus:[border-bottom-color:var(--mv-fg-artist,rgba(255,255,255,0.5))] placeholder:text-[color:var(--mv-fg-sub,rgba(255,255,255,0.32))] th-profile-input th-profile-transition'
 
 export default function ProfileSecurityView({
-  saveBarLeftOffsetClassName = 'left-0',
   onSaved,
 }: ProfileSecurityViewProps) {
   const { user, setUser } = useAuth()
@@ -207,7 +209,7 @@ export default function ProfileSecurityView({
     }
   }
 
-  // Change password progressive disclosure (never triggers bottom Save Bar)
+  // Change password progressive disclosure
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -279,7 +281,7 @@ export default function ProfileSecurityView({
       savedHideTimerRef.current = window.setTimeout(() => {
         setSaveState('idle')
         savedHideTimerRef.current = null
-      }, 900)
+      }, 2400)
     } catch (err) {
       setSaveState('idle')
       setProfileError(
@@ -327,87 +329,96 @@ export default function ProfileSecurityView({
   }
 
   const displayedUsername = trimmedUsername || baseline.username
-  const initials = getTwoLetterInitials(displayedUsername)
-  const saveBarVisible = hasUnsavedChanges || saveState === 'saving' || saveState === 'saved'
+  const initials = getCollectorInitials(user?.fullName, displayedUsername, email)
 
   return (
     <div
-      style={{ fontFamily: SANS_FONT_FAMILY }}
-      className="w-full max-w-[640px] mx-auto px-[24px] pb-[140px] text-[15px] leading-[1.5] text-[#f2f2f2]"
+      style={
+        {
+          '--profile-autofill-bg': 'var(--mv-bg, #0b0b0b)',
+          color: 'var(--mv-fg, #ffffff)',
+        } as CSSProperties
+      }
+      className="w-full max-w-[540px] mx-auto py-10 md:py-14 px-4 space-y-12"
     >
-      {/* 1. Identity */}
-      <section aria-label="Identity" className="py-[36px]">
-        <div className="flex flex-wrap items-center gap-[20px]">
+      {/* 1. Identity — Initials Avatar Only (No Photo Upload) */}
+      <section aria-label="Identity">
+        <div className="flex items-center gap-5">
           <div
             aria-hidden="true"
             style={{
-              background: 'radial-gradient(circle at 35% 30%, #3a3a3a, #121212)',
-              fontFamily: MONO_FONT_FAMILY,
+              background: 'radial-gradient(circle at 30% 25%, #323232 0%, #161616 100%)',
+              borderColor: 'var(--mv-line, rgba(255, 255, 255, 0.08))',
             }}
-            className="th-photo-scrim th-photo-keep w-[72px] h-[72px] rounded-full shrink-0 border border-[#2c2c2c] flex items-center justify-center text-[18px] tracking-[0.06em] text-[#f2f2f2] select-none"
+            className="th-photo-scrim th-photo-keep w-16 h-16 rounded-full shrink-0 flex items-center justify-center border text-white/90 text-[18px] font-normal tracking-[0.04em] select-none"
           >
             {initials}
           </div>
-          <h2 className="text-[22px] font-normal tracking-[-0.01em] text-[#f2f2f2] break-all">
+          <h2
+            style={{ color: 'var(--mv-fg, #ffffff)' }}
+            className="text-[17px] font-normal tracking-[0.01em] break-all min-w-0"
+          >
             {displayedUsername}
           </h2>
         </div>
       </section>
 
       {/* 2. Wallet */}
-      <section aria-labelledby="profile-wallet-heading" className="py-[36px]">
+      <section aria-labelledby="profile-wallet-heading">
         <h3
           id="profile-wallet-heading"
-          style={{ fontFamily: MONO_FONT_FAMILY }}
-          className="text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a] mb-5"
+          style={{ color: 'var(--mv-fg-micro, rgba(255, 255, 255, 0.4))' }}
+          className="text-[10px] uppercase tracking-[0.14em] mb-5"
         >
           WALLET
         </h3>
 
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           {isWalletSessionConnected && freighterAddress ? (
             <>
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   aria-hidden="true"
-                  style={{ boxShadow: '0 0 10px rgba(255,255,255,.4)' }}
-                  className="w-[6px] h-[6px] rounded-full bg-[#f2f2f2] shrink-0"
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400/90 shrink-0"
                 />
                 <span
-                  style={{ fontFamily: MONO_FONT_FAMILY }}
-                  className="text-[14px] text-[#f2f2f2] min-w-0 break-all"
+                  style={{ color: 'var(--mv-fg-key, rgba(255, 255, 255, 0.8))' }}
+                  className="font-mono text-[12.5px] truncate"
                   title={freighterAddress}
                 >
-                  <span className="hidden sm:inline">{freighterAddress}</span>
-                  <span className="sm:hidden">
-                    {truncateMiddleAddress(freighterAddress, 6, 4)}
-                  </span>
+                  {truncateMiddleAddress(freighterAddress, 6, 4)}
                 </span>
               </div>
 
               <button
                 type="button"
                 onClick={handleWalletDisconnect}
-                className="rounded-full border border-[#2c2c2c] text-[#f2f2f2] text-[14px] px-[20px] py-[10px] hover:border-[#f2f2f2] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f2f2f2] focus-visible:outline-offset-2 transition-colors th-profile-transition cursor-pointer shrink-0"
+                className="th-mv-btn-outline rounded-full bg-transparent border border-white/[0.15] hover:border-white/40 px-5 py-2.5 text-[12px] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 Disconnect
               </button>
             </>
           ) : (
             <>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   aria-hidden="true"
-                  className="w-[6px] h-[6px] rounded-full bg-[#4f4f4f] shrink-0"
+                  style={{ backgroundColor: 'var(--mv-fg-sub, rgba(255, 255, 255, 0.35))' }}
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
                 />
-                <span className="text-[15px] text-[#8a8a8a]">No wallet connected</span>
+                <span
+                  style={{ color: 'var(--mv-fg-artist, rgba(255, 255, 255, 0.5))' }}
+                  className="text-[12.5px]"
+                >
+                  No wallet connected
+                </span>
               </div>
 
               <button
                 type="button"
                 onClick={() => void handleWalletConnect()}
                 disabled={walletConnecting}
-                className="rounded-full border border-[#2c2c2c] text-[#f2f2f2] text-[14px] px-[20px] py-[10px] hover:border-[#f2f2f2] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f2f2f2] focus-visible:outline-offset-2 transition-colors th-profile-transition cursor-pointer disabled:opacity-50 shrink-0"
+                className="th-mv-btn-outline rounded-full bg-transparent border border-white/[0.15] hover:border-white/40 px-5 py-2.5 text-[12px] transition-colors cursor-pointer disabled:opacity-45 shrink-0 whitespace-nowrap"
               >
                 {walletConnecting ? 'Connecting...' : 'Connect Stellar Wallet'}
               </button>
@@ -416,27 +427,28 @@ export default function ProfileSecurityView({
         </div>
 
         {(localWalletError || walletError) && (
-          <p role="alert" className="mt-3 text-[13px] text-red-400">
+          <p role="alert" className="mt-3 text-[12px] text-red-400">
             {localWalletError || walletError}
           </p>
         )}
       </section>
 
-      {/* 3. Account */}
-      <section aria-labelledby="profile-account-heading" className="py-[36px]">
+      {/* 3. Account (Underline-Only Inputs) */}
+      <section aria-labelledby="profile-account-heading">
         <h3
           id="profile-account-heading"
-          style={{ fontFamily: MONO_FONT_FAMILY }}
-          className="text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a] mb-6"
+          style={{ color: 'var(--mv-fg-micro, rgba(255, 255, 255, 0.4))' }}
+          className="text-[10px] uppercase tracking-[0.14em] mb-6"
         >
           ACCOUNT
         </h3>
 
-        <div className="space-y-[28px]">
+        <div className="space-y-7">
           <div>
             <label
               htmlFor="profile-username-input"
-              className="block text-[12px] text-[#8a8a8a] mb-1"
+              style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+              className="block text-[11.5px] mb-2"
             >
               Username
             </label>
@@ -455,7 +467,8 @@ export default function ProfileSecurityView({
                 if (profileError) setProfileError(null)
               }}
               placeholder="aria.mahendra"
-              className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+              style={{ color: 'var(--mv-fg, #ffffff)' }}
+              className={UNDERLINE_INPUT_CLASS}
             />
             {fieldErrors.username && (
               <p role="alert" className="mt-2 text-[12px] text-red-400">
@@ -467,7 +480,8 @@ export default function ProfileSecurityView({
           <div>
             <label
               htmlFor="profile-email-input"
-              className="block text-[12px] text-[#8a8a8a] mb-1"
+              style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+              className="block text-[11.5px] mb-2"
             >
               Email
             </label>
@@ -485,7 +499,8 @@ export default function ProfileSecurityView({
                 if (profileError) setProfileError(null)
               }}
               placeholder="collector@toveheritage.org"
-              className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+              style={{ color: 'var(--mv-fg, #ffffff)' }}
+              className={UNDERLINE_INPUT_CLASS}
             />
             {fieldErrors.email && (
               <p role="alert" className="mt-2 text-[12px] text-red-400">
@@ -496,12 +511,12 @@ export default function ProfileSecurityView({
         </div>
       </section>
 
-      {/* 4. Contact Link */}
-      <section aria-labelledby="profile-contact-heading" className="py-[36px]">
+      {/* 4. Contact Link (Underline-Only Input) + Minimalist Save Changes */}
+      <section aria-labelledby="profile-contact-heading">
         <h3
           id="profile-contact-heading"
-          style={{ fontFamily: MONO_FONT_FAMILY }}
-          className="text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a] mb-6"
+          style={{ color: 'var(--mv-fg-micro, rgba(255, 255, 255, 0.4))' }}
+          className="text-[10px] uppercase tracking-[0.14em] mb-6"
         >
           CONTACT LINK
         </h3>
@@ -509,7 +524,8 @@ export default function ProfileSecurityView({
         <div>
           <label
             htmlFor="profile-contact-link-input"
-            className="block text-[12px] text-[#8a8a8a] mb-1"
+            style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+            className="block text-[11.5px] mb-2"
           >
             Link other collectors can use to reach you
           </label>
@@ -525,8 +541,9 @@ export default function ProfileSecurityView({
               }
               if (profileError) setProfileError(null)
             }}
-            placeholder="WhatsApp or Telegram link"
-            className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+            placeholder="https://wa.me/628..."
+            style={{ color: 'var(--mv-fg, #ffffff)' }}
+            className={UNDERLINE_INPUT_CLASS}
           />
           {fieldErrors.contactLink && (
             <p role="alert" className="mt-2 text-[12px] text-red-400">
@@ -536,14 +553,35 @@ export default function ProfileSecurityView({
         </div>
 
         {profileError && (
-          <p role="alert" className="mt-4 text-[13px] text-red-400">
+          <p role="alert" className="mt-4 text-[12px] text-red-400">
             {profileError}
           </p>
         )}
+
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
+          <span
+            role="status"
+            aria-live="polite"
+            style={{ color: 'var(--mv-fg-artist, rgba(255, 255, 255, 0.5))' }}
+            className="text-[11.5px] tracking-[0.02em] min-h-[18px]"
+          >
+            {saveState === 'saved' ? 'Changes saved.' : ''}
+          </span>
+
+          <button
+            type="button"
+            disabled={!hasUnsavedChanges || saveState === 'saving'}
+            onClick={() => void handleSaveProfileChanges()}
+            style={{ borderColor: 'var(--mv-border-btn, rgba(255, 255, 255, 0.2))' }}
+            className="th-mv-btn-solid rounded-full border px-6 py-2 text-[12px] font-medium disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer whitespace-nowrap"
+          >
+            {saveState === 'saving' ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
       </section>
 
-      {/* 5. Change Password (Progressive Disclosure) */}
-      <section aria-label="Change password" className="py-[36px]">
+      {/* 5. Change Password (Minimal Collapsed Underline Disclosure) */}
+      <section aria-label="Change password" className="pt-2">
         <button
           type="button"
           aria-expanded={passwordOpen}
@@ -553,13 +591,17 @@ export default function ProfileSecurityView({
             setPasswordError(null)
             setPasswordNotice(null)
           }}
-          className="w-full flex items-center justify-between border-b border-[#2c2c2c] pb-3 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f2f2f2] focus-visible:outline-offset-4 cursor-pointer group"
+          style={{
+            borderBottomColor: 'var(--mv-border-btn, rgba(255, 255, 255, 0.12))',
+            color: 'var(--mv-fg, #ffffff)',
+          }}
+          className="w-full flex items-center justify-between border-0 border-b pb-3 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-4 cursor-pointer group"
         >
-          <span className="text-[15px] text-[#f2f2f2]">Change password</span>
+          <span className="text-[14px] font-normal">Change password</span>
           <span
             aria-hidden="true"
-            style={{ fontFamily: MONO_FONT_FAMILY }}
-            className="text-[18px] text-[#8a8a8a] group-hover:text-[#f2f2f2] transition-colors th-profile-transition"
+            style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+            className="font-mono text-[16px] transition-colors th-profile-transition"
           >
             {passwordOpen ? '−' : '+'}
           </span>
@@ -569,12 +611,13 @@ export default function ProfileSecurityView({
           <form
             id="profile-change-password-panel"
             onSubmit={handlePasswordSubmit}
-            className="pt-[28px] space-y-[24px]"
+            className="pt-7 space-y-6"
           >
             <div>
               <label
                 htmlFor="profile-current-password"
-                className="block text-[12px] text-[#8a8a8a] mb-1"
+                style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+                className="block text-[11.5px] mb-2"
               >
                 Current password
               </label>
@@ -588,14 +631,16 @@ export default function ProfileSecurityView({
                   if (passwordError) setPasswordError(null)
                   if (passwordNotice) setPasswordNotice(null)
                 }}
-                className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+                style={{ color: 'var(--mv-fg, #ffffff)' }}
+                className={UNDERLINE_INPUT_CLASS}
               />
             </div>
 
             <div>
               <label
                 htmlFor="profile-new-password"
-                className="block text-[12px] text-[#8a8a8a] mb-1"
+                style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+                className="block text-[11.5px] mb-2"
               >
                 New password
               </label>
@@ -610,14 +655,16 @@ export default function ProfileSecurityView({
                   if (passwordError) setPasswordError(null)
                   if (passwordNotice) setPasswordNotice(null)
                 }}
-                className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+                style={{ color: 'var(--mv-fg, #ffffff)' }}
+                className={UNDERLINE_INPUT_CLASS}
               />
             </div>
 
             <div>
               <label
                 htmlFor="profile-confirm-password"
-                className="block text-[12px] text-[#8a8a8a] mb-1"
+                style={{ color: 'var(--mv-fg-muted, rgba(255, 255, 255, 0.45))' }}
+                className="block text-[11.5px] mb-2"
               >
                 Confirm new password
               </label>
@@ -632,81 +679,46 @@ export default function ProfileSecurityView({
                   if (passwordError) setPasswordError(null)
                   if (passwordNotice) setPasswordNotice(null)
                 }}
-                className="w-full bg-transparent border-0 border-b border-[#2c2c2c] rounded-none pt-[8px] pb-[10px] text-[15px] text-[#f2f2f2] placeholder:text-[#4f4f4f] focus:outline-none focus:border-[#f2f2f2] transition-[border-color] duration-250 th-profile-input th-profile-transition"
+                style={{ color: 'var(--mv-fg, #ffffff)' }}
+                className={UNDERLINE_INPUT_CLASS}
               />
-              <p className="mt-2 text-[12px] text-[#4f4f4f]">
+              <p
+                style={{ color: 'var(--mv-fg-sub, rgba(255, 255, 255, 0.35))' }}
+                className="mt-2 text-[11.5px]"
+              >
                 Minimum 8 characters.
               </p>
             </div>
 
             {passwordError && (
-              <p role="alert" className="text-[13px] text-red-400">
+              <p role="alert" className="text-[12px] text-red-400">
                 {passwordError}
               </p>
             )}
 
             {passwordNotice && (
-              <p role="status" className="text-[13px] text-[#f2f2f2]">
+              <p
+                role="status"
+                style={{ color: 'var(--mv-fg, #ffffff)' }}
+                className="text-[12px]"
+              >
                 {passwordNotice}
               </p>
             )}
 
-            <div className="pt-1">
+            <div className="pt-1 flex justify-end">
               <button
                 type="submit"
                 disabled={passwordBusy}
-                className="rounded-full bg-[#f2f2f2] text-[#050505] text-[13px] font-medium px-[20px] py-[10px] hover:bg-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f2f2f2] focus-visible:outline-offset-2 transition-colors th-profile-transition cursor-pointer disabled:opacity-50"
+                style={{ borderColor: 'var(--mv-border-btn, rgba(255, 255, 255, 0.2))' }}
+                className="th-mv-btn-solid rounded-full border px-6 py-2 text-[12px] font-medium disabled:opacity-35 transition-all cursor-pointer whitespace-nowrap"
               >
-                {passwordBusy ? 'Updating...' : 'Update password'}
+                {passwordBusy ? 'Updating...' : 'Update Password'}
               </button>
             </div>
           </form>
         )}
       </section>
-
-      {/* 6. Fixed Unsaved Changes Save Bar */}
-      {typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="status"
-            aria-live="polite"
-            aria-hidden={!saveBarVisible}
-            style={{
-              backgroundColor: 'var(--bg-glass)',
-              backdropFilter: 'blur(10px)',
-              paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
-            }}
-            className={`fixed bottom-0 right-0 ${saveBarLeftOffsetClassName} z-[55] border-t border-[#242424] transition-transform duration-[350ms] ease-[cubic-bezier(0.22,1,0.36,1)] th-save-bar ${
-              saveBarVisible
-                ? 'translate-y-0 pointer-events-auto'
-                : 'translate-y-full pointer-events-none'
-            }`}
-          >
-            <div className="max-w-[640px] mx-auto px-[24px] pt-[14px] flex items-center justify-between gap-4">
-              <span
-                style={{ fontFamily: MONO_FONT_FAMILY }}
-                className="text-[11px] uppercase tracking-[0.2em] text-[#8a8a8a]"
-              >
-                {saveState === 'saved' ? 'SAVED' : 'UNSAVED CHANGES'}
-              </span>
-
-              <button
-                type="button"
-                disabled={saveState !== 'idle' || !hasUnsavedChanges}
-                tabIndex={saveBarVisible ? 0 : -1}
-                onClick={() => void handleSaveProfileChanges()}
-                className="rounded-full bg-[#f2f2f2] text-[#050505] text-[13px] font-medium px-[20px] py-[10px] hover:bg-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f2f2f2] focus-visible:outline-offset-2 transition-colors th-profile-transition cursor-pointer disabled:opacity-50"
-              >
-                {saveState === 'saving'
-                  ? 'Saving...'
-                  : saveState === 'saved'
-                    ? 'Saved'
-                    : 'Save changes'}
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   )
 }
