@@ -359,6 +359,7 @@ async function main() {
       where: { email: account.email },
       update: {
         fullName: account.fullName,
+        emailVerified: true,
         role: account.role,
         memberCode: account.memberCode ?? null,
         phoneNumber: account.phoneNumber ?? null,
@@ -369,6 +370,7 @@ async function main() {
       },
       create: {
         email: account.email,
+        emailVerified: true,
         passwordHash,
         fullName: account.fullName,
         role: account.role,

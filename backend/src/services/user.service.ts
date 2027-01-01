@@ -9,6 +9,7 @@ import {
   serializeCollectorProfile,
 } from '../utils/serializers'
 import { logActivity, logActivityAsync } from './audit.service'
+import { issueEmailOtp, verifyAndConsumeEmailOtp } from './otp.service'
 
 export async function getOwnCollectorProfile(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId } })
@@ -135,43 +136,35 @@ export async function updateOwnProfileSettings(
   if (input.username !== undefined) {
     const duplicateUsername = await prisma.user.findFirst({
       where: {
-        username: input.username,
+        username: { equals: input.username, mode: 'insensitive' },
         NOT: { id: userId },
       },
       select: { id: true },
     })
     if (duplicateUsername) {
       throw new AppError(
-        'That username is already taken by another collector',
+        'This username is already taken.',
         409,
         'USERNAME_IN_USE'
       )
     }
   }
 
-  if (input.email !== undefined) {
-    const duplicateEmail = await prisma.user.findFirst({
-      where: {
-        email: input.email,
-        NOT: { id: userId },
-      },
-      select: { id: true },
-    })
-    if (duplicateEmail) {
-      throw new AppError(
-        'That email address is already registered to another account',
-        409,
-        'EMAIL_ALREADY_EXISTS'
-      )
-    }
+  if (
+    input.email !== undefined &&
+    input.email.toLowerCase() !== existing.email.toLowerCase()
+  ) {
+    throw new AppError(
+      'Email changes require 6-digit OTP verification via the Change Email modal.',
+      400,
+      'EMAIL_CHANGE_REQUIRES_OTP'
+    )
   }
 
   const data: Prisma.UserUpdateInput = {}
   if (input.username !== undefined) {
     data.username = input.username
-  }
-  if (input.email !== undefined) {
-    data.email = input.email
+    data.fullName = input.username
   }
   const nextContact =
     input.contactLink !== undefined ? input.contactLink : input.whatsappLink
@@ -187,11 +180,119 @@ export async function updateOwnProfileSettings(
   logActivityAsync({
     actorId: updated.id,
     actorRole: updated.role,
-    actorName: updated.fullName,
+    actorName: updated.username || updated.fullName,
     action: 'PROFILE_UPDATED',
     entityType: 'USER',
     entityId: updated.id,
-    summary: `Updated profile settings (@${updated.username || updated.email.split('@')[0]}, ${updated.email})`,
+    summary: `Updated profile settings (@${updated.username || updated.email.split('@')[0]})`,
+  })
+
+  return serializeCollectorProfile(updated)
+}
+
+export async function requestAccountEmailChange(
+  userId: string,
+  rawNewEmail: string
+) {
+  const newEmail = rawNewEmail.trim().toLowerCase()
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, username: true },
+  })
+  if (!existing) {
+    throw new AppError('User account not found', 404, 'USER_NOT_FOUND')
+  }
+
+  if (newEmail === existing.email.toLowerCase()) {
+    throw new AppError(
+      'New email address must be different from your current email.',
+      400,
+      'EMAIL_UNCHANGED'
+    )
+  }
+
+  const duplicateEmail = await prisma.user.findFirst({
+    where: {
+      email: { equals: newEmail, mode: 'insensitive' },
+      NOT: { id: userId },
+    },
+    select: { id: true },
+  })
+  if (duplicateEmail) {
+    throw new AppError(
+      'This email address is already registered to another account.',
+      409,
+      'EMAIL_ALREADY_EXISTS'
+    )
+  }
+
+  const { cooldownSeconds } = await issueEmailOtp({
+    purpose: 'CHANGE_EMAIL',
+    targetEmail: newEmail,
+    userId,
+    username: existing.username,
+    enforceCooldown: true,
+  })
+
+  return {
+    sent: true,
+    newEmail,
+    cooldownSeconds,
+  }
+}
+
+export async function verifyAccountEmailChange(
+  userId: string,
+  rawNewEmail: string,
+  code: string
+) {
+  const newEmail = rawNewEmail.trim().toLowerCase()
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, username: true, role: true },
+  })
+  if (!existing) {
+    throw new AppError('User account not found', 404, 'USER_NOT_FOUND')
+  }
+
+  const duplicateEmail = await prisma.user.findFirst({
+    where: {
+      email: { equals: newEmail, mode: 'insensitive' },
+      NOT: { id: userId },
+    },
+    select: { id: true },
+  })
+  if (duplicateEmail) {
+    throw new AppError(
+      'This email address is already registered to another account.',
+      409,
+      'EMAIL_ALREADY_EXISTS'
+    )
+  }
+
+  await verifyAndConsumeEmailOtp({
+    purpose: 'CHANGE_EMAIL',
+    targetEmail: newEmail,
+    code,
+    expectedUserId: userId,
+  })
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      email: newEmail,
+      emailVerified: true,
+    },
+  })
+
+  logActivityAsync({
+    actorId: updated.id,
+    actorRole: updated.role,
+    actorName: updated.username || updated.email,
+    action: 'ACCOUNT_EMAIL_UPDATED',
+    entityType: 'USER',
+    entityId: updated.id,
+    summary: `Verified & updated account email (${existing.email} -> ${updated.email})`,
   })
 
   return serializeCollectorProfile(updated)
@@ -258,7 +359,7 @@ export async function updateOwnProfile(
     country?: string
     phoneNumber?: string
     whatsappLink?: string
-    stellarPublicKey?: string
+    stellarPublicKey?: string | null
   }
 ) {
   if (input.stellarPublicKey) {
@@ -287,12 +388,18 @@ export async function updateOwnProfile(
     actorId: updated.id,
     actorRole: updated.role,
     actorName: updated.fullName,
-    action: input.stellarPublicKey ? 'WALLET_BOUND' : 'PROFILE_UPDATED',
+    action: input.stellarPublicKey
+      ? 'WALLET_BOUND'
+      : input.stellarPublicKey === null
+        ? 'WALLET_DISCONNECTED'
+        : 'PROFILE_UPDATED',
     entityType: 'USER',
     entityId: updated.id,
     summary: input.stellarPublicKey
       ? `Updated profile & bound Stellar wallet ${input.stellarPublicKey.slice(0, 6)}...`
-      : `Updated Collector profile (${updated.email})`,
+      : input.stellarPublicKey === null
+        ? `Disconnected linked Stellar wallet (${updated.email})`
+        : `Updated Collector profile (${updated.email})`,
   })
 
   return sanitizeUser(updated)
@@ -427,31 +534,51 @@ export async function reviewUserKyc(
   return sanitizeBackofficeUser(updated)
 }
 
-export async function searchBuyers(params: {
-  q?: string
+export type BuyerMatchedBy = 'username' | 'email' | 'address'
+
+export interface ExactBuyerLookupResult {
+  id: string
+  username: string | null
+  email: string
+  stellarAddress: string | null
+  matchedBy: BuyerMatchedBy
+}
+
+const STELLAR_KEY_REGEX = /^G[A-Z2-7]{55}$/
+
+async function assertQuotationBuyerLookupAccess(
+  requesterId: string,
+  requesterRole: UserRole
+) {
+  if (requesterRole === 'BACKOFFICE') return
+  if (requesterRole !== 'COLLECTOR') {
+    throw new AppError(QUOTATION_CREATOR_FORBIDDEN_MESSAGE, 403, 'FORBIDDEN')
+  }
+  const ownedCount = await prisma.artwork.count({
+    where: {
+      currentOwnerType: 'COLLECTOR',
+      currentOwnerId: requesterId,
+    },
+  })
+  if (ownedCount === 0) {
+    throw new AppError(
+      QUOTATION_CREATOR_FORBIDDEN_MESSAGE,
+      403,
+      'COLLECTOR_OWNER_REQUIRED'
+    )
+  }
+}
+
+export async function lookupBuyerExact(params: {
+  q: string
   artworkId?: string
   requesterId: string
   requesterRole: UserRole
-  limit?: number
-}) {
-  if (params.requesterRole !== 'BACKOFFICE') {
-    if (params.requesterRole !== 'COLLECTOR') {
-      throw new AppError(QUOTATION_CREATOR_FORBIDDEN_MESSAGE, 403, 'FORBIDDEN')
-    }
-    const ownedCount = await prisma.artwork.count({
-      where: {
-        currentOwnerType: 'COLLECTOR',
-        currentOwnerId: params.requesterId,
-      },
-    })
-    if (ownedCount === 0) {
-      throw new AppError(
-        QUOTATION_CREATOR_FORBIDDEN_MESSAGE,
-        403,
-        'COLLECTOR_OWNER_REQUIRED'
-      )
-    }
-  }
+}): Promise<ExactBuyerLookupResult | null> {
+  await assertQuotationBuyerLookupAccess(params.requesterId, params.requesterRole)
+
+  const rawQuery = params.q.trim()
+  if (!rawQuery) return null
 
   let excludedOwnerId: string | null = null
   if (params.artworkId) {
@@ -473,42 +600,64 @@ export async function searchBuyers(params: {
     )
   )
 
-  const query = params.q?.trim() || ''
-  const buyers = await prisma.user.findMany({
+  let matchedBy: BuyerMatchedBy
+  let identifierFilter: Prisma.UserWhereInput
+
+  if (STELLAR_KEY_REGEX.test(rawQuery)) {
+    matchedBy = 'address'
+    identifierFilter = { stellarPublicKey: rawQuery }
+  } else if (rawQuery.includes('@')) {
+    matchedBy = 'email'
+    identifierFilter = { email: { equals: rawQuery.toLowerCase(), mode: 'insensitive' } }
+  } else {
+    matchedBy = 'username'
+    identifierFilter = { username: { equals: rawQuery, mode: 'insensitive' } }
+  }
+
+  const buyer = await prisma.user.findFirst({
     where: {
       role: 'COLLECTOR',
       ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
-      ...(query
-        ? {
-            OR: [
-              { fullName: { contains: query, mode: 'insensitive' } },
-              { email: { contains: query, mode: 'insensitive' } },
-              { username: { contains: query, mode: 'insensitive' } },
-              { memberCode: { contains: query, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
+      ...identifierFilter,
     },
     select: {
       id: true,
-      fullName: true,
       username: true,
       email: true,
-      memberCode: true,
-      country: true,
-      kycStatus: true,
+      stellarPublicKey: true,
     },
-    orderBy: [{ kycStatus: 'desc' }, { fullName: 'asc' }],
-    take: Math.min(Math.max(params.limit ?? 12, 1), 30),
   })
 
-  return buyers.map((u) => ({
-    id: u.id,
-    fullName: u.fullName,
-    username: u.username || u.email.split('@')[0],
-    email: u.email,
-    memberCode: u.memberCode || `TH-${u.id.slice(-4).toUpperCase()}`,
-    country: u.country,
-    kycStatus: u.kycStatus,
-  }))
+  if (!buyer) return null
+
+  return {
+    id: buyer.id,
+    username: buyer.username ?? null,
+    email: buyer.email,
+    stellarAddress: buyer.stellarPublicKey ?? null,
+    matchedBy,
+  }
+}
+
+export async function searchBuyers(params: {
+  q?: string
+  artworkId?: string
+  requesterId: string
+  requesterRole: UserRole
+  limit?: number
+}): Promise<ExactBuyerLookupResult[]> {
+  await assertQuotationBuyerLookupAccess(params.requesterId, params.requesterRole)
+
+  const query = params.q?.trim() || ''
+  if (!query) {
+    return []
+  }
+
+  const exact = await lookupBuyerExact({
+    q: query,
+    artworkId: params.artworkId,
+    requesterId: params.requesterId,
+    requesterRole: params.requesterRole,
+  })
+  return exact ? [exact] : []
 }

@@ -40,12 +40,16 @@ export const previewQuotationBreakdownSchema = z
     }
   })
 
+const expiresTimeRegex = /^([01]\d|2[0-3]):[0-5]\d$/
+
 // Smart contract determines all Artist Royalty, Collector Royalty, and Platform Fee values automatically.
 // Manual fee/royalty/shipping inputs are excluded by strict validation.
 const baseQuotationFields = {
   artworkId: z.string().trim().min(1, 'Artwork ID is required'),
   buyerId: z.string().trim().min(1).optional(),
+  buyerUsername: z.string().trim().min(1).max(60).optional(),
   buyerEmail: z.string().trim().email('Valid buyer email is required').toLowerCase().optional(),
+  buyerWalletAddress: stellarPublicKeySchema.optional(),
   agreedPrice: z.coerce.number().positive('Agreed artwork price must be greater than zero'),
   shippingFee: z.coerce
     .number()
@@ -61,6 +65,13 @@ const baseQuotationFields = {
   gallerySplitPct: z.coerce.number().min(0).max(100).default(0),
   settlementMode: z.enum(['IMMEDIATE', 'MANAGED']).default('IMMEDIATE'),
   expirationDate: z.coerce.date().optional(),
+  expiresAt: z.coerce.date().optional(),
+  expiresTime: z
+    .string()
+    .trim()
+    .regex(expiresTimeRegex, 'Expiration time must be in 24h HH:mm format')
+    .optional(),
+  tzOffsetMinutes: z.coerce.number().int().min(-840).max(840).optional(),
   additionalTerms: z.string().trim().max(2000).optional(),
   notes: z.string().trim().max(1000).optional(),
   status: z.enum(['DRAFT', 'SENT']).optional(),
@@ -70,7 +81,9 @@ const baseQuotationFields = {
 function validateQuotationBusinessRules(
   data: {
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     isGalleryCollab: boolean
     galleryName?: string
     galleryWalletAddress?: string
@@ -80,11 +93,11 @@ function validateQuotationBusinessRules(
   },
   ctx: z.RefinementCtx
 ) {
-  if (!data.buyerId && !data.buyerEmail) {
+  if (!data.buyerId && !data.buyerUsername && !data.buyerEmail && !data.buyerWalletAddress) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Either buyerId or buyerEmail must be provided',
-      path: ['buyerEmail'],
+      message: 'Buyer id, username, email, or Stellar address must be provided',
+      path: ['buyerId'],
     })
   }
 
@@ -152,12 +165,21 @@ export const manageQuotationSchema = z
     action: z.enum(['SEND', 'CANCEL', 'UPDATE_DRAFT']).default('SEND'),
     artworkId: z.string().trim().min(1).optional(),
     buyerId: z.string().trim().min(1).optional(),
+    buyerUsername: z.string().trim().min(1).max(60).optional(),
     buyerEmail: z.string().trim().email('Valid buyer email is required').toLowerCase().optional(),
+    buyerWalletAddress: stellarPublicKeySchema.optional(),
     agreedPrice: z.coerce.number().positive().optional(),
     shippingFee: z.coerce.number().min(0).max(100_000_000).optional(),
     shippingFeeRecipient: z.enum(['SELLER', 'PLATFORM']).optional(),
     currency: z.enum(['XLM', 'USDC']).optional(),
     expirationDate: z.coerce.date().optional(),
+    expiresAt: z.coerce.date().optional(),
+    expiresTime: z
+      .string()
+      .trim()
+      .regex(expiresTimeRegex, 'Expiration time must be in 24h HH:mm format')
+      .optional(),
+    tzOffsetMinutes: z.coerce.number().int().min(-840).max(840).optional(),
     additionalTerms: z.string().trim().max(2000).optional(),
     notes: z.string().trim().max(1000).optional(),
   })

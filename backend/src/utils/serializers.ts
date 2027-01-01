@@ -27,6 +27,7 @@ export function serializeCollectorProfile<
   > & {
     username?: string | null
     memberCode?: string | null
+    emailVerified?: boolean
     passwordHash?: unknown
     stellarPublicKey?: unknown
   },
@@ -37,6 +38,7 @@ export function serializeCollectorProfile<
     memberCode: user.memberCode || user.id.slice(0, 6).toUpperCase(),
     tierBadge: 'PATRON' as const,
     email: user.email,
+    emailVerified: user.emailVerified ?? true,
     fullName: user.fullName,
     profilePhoto: user.profilePhoto,
     role: user.role,

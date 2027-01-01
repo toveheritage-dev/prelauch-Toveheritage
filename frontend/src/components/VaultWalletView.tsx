@@ -8,10 +8,12 @@ import {
   Copy,
   ExternalLink,
   Plus,
+  RefreshCw,
   Send,
   Wallet,
   X,
 } from 'lucide-react'
+import { useTheme } from '../context/useTheme'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import type { StellarTxStage } from '../features/wallet/StellarWalletContextObject'
@@ -26,7 +28,7 @@ type WalletCategoryFilter =
   | 'ROYALTIES'
   | 'TRANSFERS'
 
-type DisplayUnit = 'XLM' | 'USD'
+type DisplayCurrency = 'USDC' | 'XLM'
 
 interface NormalizedWalletRow {
   id: string
@@ -36,7 +38,7 @@ interface NormalizedWalletRow {
   asset: string
   networkLabel: string
   direction: 'IN' | 'OUT'
-  amountXlm: number
+  amount: number
   status: 'COMPLETED' | 'PENDING' | 'FAILED'
   txHash: string | null
   date: string
@@ -46,7 +48,19 @@ interface StoredLocalTransfer {
   id: string
   txHash: string
   destination: string
-  amountXlm: number
+  amount: number
+  asset: DisplayCurrency
+  memo: string
+  date: string
+}
+
+interface LegacyStoredTransfer {
+  id: string
+  txHash: string
+  destination: string
+  amount?: number
+  amountXlm?: number
+  asset?: DisplayCurrency
   memo: string
   date: string
 }
@@ -61,7 +75,7 @@ interface VaultWalletViewProps {
   onReload: () => Promise<void> | void
 }
 
-const XLM_TO_USD_ESTIMATE = 0.1
+const CURRENCY_OPTIONS: ReadonlyArray<DisplayCurrency> = ['USDC', 'XLM']
 
 const WALLET_FILTERS: ReadonlyArray<{
   key: WalletCategoryFilter
@@ -114,7 +128,16 @@ function readStoredTransfers(userId?: string): StoredLocalTransfer[] {
     const raw = window.localStorage.getItem(`th_wallet_transfers_${userId}`)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as StoredLocalTransfer[]) : []
+    if (!Array.isArray(parsed)) return []
+    return (parsed as LegacyStoredTransfer[]).map((item) => ({
+      id: item.id,
+      txHash: item.txHash,
+      destination: item.destination,
+      amount: Number(item.amount ?? item.amountXlm ?? 0),
+      asset: item.asset === 'USDC' ? 'USDC' : 'XLM',
+      memo: item.memo,
+      date: item.date,
+    }))
   } catch {
     return []
   }
@@ -141,12 +164,15 @@ export default function VaultWalletView({
   onConnectAndBind,
   onReload,
 }: VaultWalletViewProps) {
+  const { theme } = useTheme()
+  const isLight = theme === 'light'
   const [searchParams, setSearchParams] = useSearchParams()
   const {
     connected: walletConnected,
-    address: freighterAddress,
+    linkedAddress,
     isWrongNetwork,
     xlmBalance,
+    balanceLoading,
     accountNeedsFunding,
     connecting: walletConnecting,
     stellarConfig,
@@ -156,35 +182,38 @@ export default function VaultWalletView({
     sendEscrowPayment,
   } = useStellarWallet()
 
-  const activeWalletKey =
-    freighterAddress || portfolioData.walletSummary?.connectedAddress || null
+  const activeWalletKey = linkedAddress
   const networkDisplayName =
     stellarConfig.network === 'PUBLIC' ? 'Stellar Mainnet' : 'Stellar Testnet'
 
   const activeFilter = parseFilterFromSearch(searchParams.get('filter'))
 
-  const [mainUnit, setMainUnit] = useState<DisplayUnit>('XLM')
-  const [investedUnit, setInvestedUnit] = useState<DisplayUnit>('XLM')
-  const [openUnitMenu, setOpenUnitMenu] = useState<'main' | 'invested' | null>(null)
+  const [mainCurrency, setMainCurrency] = useState<DisplayCurrency>('USDC')
+  const [investedCurrency, setInvestedCurrency] = useState<DisplayCurrency>('USDC')
+  const [openCurrencyMenu, setOpenCurrencyMenu] = useState<'main' | 'invested' | null>(null)
   const [walletDropdownOpen, setWalletDropdownOpen] = useState(false)
   const [fundingBusy, setFundingBusy] = useState(false)
   const [friendbotError, setFriendbotError] = useState<string | null>(null)
+  const [refreshingHorizon, setRefreshingHorizon] = useState(false)
+  const [horizonRefreshNonce, setHorizonRefreshNonce] = useState(0)
 
   const [horizonState, setHorizonState] = useState<{
     key: string
+    usdcBalance: number
+    xlmBalance: number
     rows: NormalizedWalletRow[]
-  }>({ key: '', rows: [] })
+  }>({ key: '', usdcBalance: 0, xlmBalance: 0, rows: [] })
+
   const [localTransfers, setLocalTransfers] = useState<StoredLocalTransfer[]>(() =>
     readStoredTransfers(userId)
   )
 
-  const horizonTransfers = useMemo(
-    () =>
-      activeWalletKey && horizonState.key === activeWalletKey
-        ? horizonState.rows
-        : [],
-    [activeWalletKey, horizonState]
-  )
+  const activeHorizonSnapshot = useMemo(() => {
+    if (!activeWalletKey || horizonState.key !== activeWalletKey) {
+      return { usdcBalance: 0, xlmBalance: 0, rows: [] as NormalizedWalletRow[] }
+    }
+    return horizonState
+  }, [activeWalletKey, horizonState])
 
   // Create transaction modal state
   const [createTxOpen, setCreateTxOpen] = useState(false)
@@ -198,8 +227,8 @@ export default function VaultWalletView({
   useBodyScrollLock(createTxOpen)
 
   const headerCardRef = useRef<HTMLDivElement | null>(null)
-  const mainUnitRef = useRef<HTMLDivElement | null>(null)
-  const investedUnitRef = useRef<HTMLDivElement | null>(null)
+  const mainCurrencyRef = useRef<HTMLDivElement | null>(null)
+  const investedCurrencyRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -208,28 +237,26 @@ export default function VaultWalletView({
         setWalletDropdownOpen(false)
       }
       if (
-        openUnitMenu === 'main' &&
-        mainUnitRef.current &&
-        !mainUnitRef.current.contains(target)
+        openCurrencyMenu === 'main' &&
+        mainCurrencyRef.current &&
+        !mainCurrencyRef.current.contains(target)
       ) {
-        setOpenUnitMenu(null)
+        setOpenCurrencyMenu(null)
       }
       if (
-        openUnitMenu === 'invested' &&
-        investedUnitRef.current &&
-        !investedUnitRef.current.contains(target)
+        openCurrencyMenu === 'invested' &&
+        investedCurrencyRef.current &&
+        !investedCurrencyRef.current.contains(target)
       ) {
-        setOpenUnitMenu(null)
+        setOpenCurrencyMenu(null)
       }
     }
 
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setWalletDropdownOpen(false)
-      setOpenUnitMenu(null)
-      if (createTxOpen && txStage === 'IDLE') {
-        setCreateTxOpen(false)
-      } else if (createTxOpen && txStage === 'CONFIRMED') {
+      setOpenCurrencyMenu(null)
+      if (createTxOpen && (txStage === 'IDLE' || txStage === 'CONFIRMED')) {
         setCreateTxOpen(false)
       }
     }
@@ -240,9 +267,9 @@ export default function VaultWalletView({
       window.removeEventListener('mousedown', handleOutsideClick)
       window.removeEventListener('keydown', handleEscape)
     }
-  }, [walletDropdownOpen, openUnitMenu, createTxOpen, txStage])
+  }, [walletDropdownOpen, openCurrencyMenu, createTxOpen, txStage])
 
-  // Fetch recent native XLM transfers directly from Horizon for the bound Stellar account
+  // Fetch live USDC/XLM balances & recent transfers directly from Horizon for the Stellar account
   useEffect(() => {
     if (!activeWalletKey || !/^G[A-Z2-7]{55}$/.test(activeWalletKey)) {
       return
@@ -251,79 +278,134 @@ export default function VaultWalletView({
     let active = true
     const server = new Horizon.Server(stellarConfig.horizonUrl)
 
-    server
-      .payments()
-      .forAccount(activeWalletKey)
-      .order('desc')
-      .limit(15)
-      .call()
-      .then((page) => {
+    Promise.allSettled([
+      server.loadAccount(activeWalletKey),
+      server.payments().forAccount(activeWalletKey).order('desc').limit(15).call(),
+    ])
+      .then(([accountRes, paymentsRes]) => {
         if (!active) return
-        const mapped: NormalizedWalletRow[] = []
 
-        for (const rec of page.records) {
-          const txHash = typeof rec.transaction_hash === 'string' ? rec.transaction_hash : null
-          const createdAt =
-            typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString()
+        let usdcTotal = 0
+        let xlmTotal = 0
 
-          if (rec.type === 'payment' && rec.asset_type === 'native') {
-            const fromAddr = String(rec.from || '')
-            const toAddr = String(rec.to || '')
-            const amt = Number(rec.amount || 0)
-            const isIncoming = toAddr === activeWalletKey && fromAddr !== activeWalletKey
-            const peer = isIncoming ? fromAddr : toAddr
-            mapped.push({
-              id: `hz-${String(rec.id || txHash || mapped.length)}`,
-              category: 'TRANSFERS',
-              title: isIncoming
-                ? `XLM Received (${shortenStellarKey(peer)})`
-                : `XLM Transfer (${shortenStellarKey(peer)})`,
-              code: txHash ? `TXN-${txHash.slice(0, 8).toUpperCase()}` : 'TXN-STELLAR',
-              asset: 'XLM',
-              networkLabel: networkDisplayName,
-              direction: isIncoming ? 'IN' : 'OUT',
-              amountXlm: amt,
-              status: 'COMPLETED',
-              txHash,
-              date: createdAt,
-            })
-          } else if (rec.type === 'create_account') {
-            const accountAddr = String(rec.account || '')
-            const funderAddr = String(rec.funder || '')
-            const amt = Number(rec.starting_balance || 0)
-            const isIncoming = accountAddr === activeWalletKey
-            mapped.push({
-              id: `hz-${String(rec.id || txHash || mapped.length)}`,
-              category: 'TRANSFERS',
-              title: isIncoming
-                ? 'Account Funded (Stellar Network)'
-                : `Funded ${shortenStellarKey(accountAddr)}`,
-              code: txHash
-                ? `TXN-${txHash.slice(0, 8).toUpperCase()}`
-                : `TXN-${shortenStellarKey(funderAddr)}`,
-              asset: 'XLM',
-              networkLabel: networkDisplayName,
-              direction: isIncoming ? 'IN' : 'OUT',
-              amountXlm: amt,
-              status: 'COMPLETED',
-              txHash,
-              date: createdAt,
-            })
+        if (accountRes.status === 'fulfilled') {
+          for (const line of accountRes.value.balances) {
+            if (line.asset_type === 'native') {
+              const parsed = Number(line.balance || 0)
+              if (Number.isFinite(parsed)) xlmTotal = parsed
+            } else if (
+              'asset_code' in line &&
+              typeof line.asset_code === 'string' &&
+              line.asset_code.toUpperCase() === 'USDC'
+            ) {
+              const parsed = Number(line.balance || 0)
+              if (Number.isFinite(parsed)) usdcTotal += parsed
+            }
           }
         }
 
-        setHorizonState({ key: activeWalletKey, rows: mapped })
+        const mappedRows: NormalizedWalletRow[] = []
+        if (paymentsRes.status === 'fulfilled') {
+          for (const rec of paymentsRes.value.records) {
+            const txHash =
+              typeof rec.transaction_hash === 'string' ? rec.transaction_hash : null
+            const createdAt =
+              typeof rec.created_at === 'string' ? rec.created_at : new Date().toISOString()
+
+            if (rec.type === 'payment') {
+              const fromAddr = String(rec.from || '')
+              const toAddr = String(rec.to || '')
+              const amt = Number(rec.amount || 0)
+              const isIncoming = toAddr === activeWalletKey && fromAddr !== activeWalletKey
+              const peer = isIncoming ? fromAddr : toAddr
+
+              if (rec.asset_type === 'native') {
+                mappedRows.push({
+                  id: `hz-${String(rec.id || txHash || mappedRows.length)}`,
+                  category: 'TRANSFERS',
+                  title: isIncoming
+                    ? `XLM Received (${shortenStellarKey(peer)})`
+                    : `XLM Transfer (${shortenStellarKey(peer)})`,
+                  code: txHash
+                    ? `TXN-${txHash.slice(0, 8).toUpperCase()}`
+                    : 'TXN-STELLAR',
+                  asset: 'XLM',
+                  networkLabel: 'Stellar Network',
+                  direction: isIncoming ? 'IN' : 'OUT',
+                  amount: amt,
+                  status: 'COMPLETED',
+                  txHash,
+                  date: createdAt,
+                })
+              } else {
+                const rawCode =
+                  'asset_code' in rec && typeof rec.asset_code === 'string'
+                    ? rec.asset_code.toUpperCase()
+                    : ''
+                // Exclude 1-stroop SEP-41 digital certificate transfers from currency ledger
+                if (rawCode === 'USDC' || (rawCode && !rawCode.startsWith('THC') && amt >= 0.01)) {
+                  mappedRows.push({
+                    id: `hz-${String(rec.id || txHash || mappedRows.length)}`,
+                    category: 'TRANSFERS',
+                    title: isIncoming
+                      ? `${rawCode} Received (${shortenStellarKey(peer)})`
+                      : `${rawCode} Transfer (${shortenStellarKey(peer)})`,
+                    code: txHash
+                      ? `TXN-${txHash.slice(0, 8).toUpperCase()}`
+                      : 'TXN-STELLAR',
+                    asset: rawCode,
+                    networkLabel: 'Stellar Network',
+                    direction: isIncoming ? 'IN' : 'OUT',
+                    amount: amt,
+                    status: 'COMPLETED',
+                    txHash,
+                    date: createdAt,
+                  })
+                }
+              }
+            } else if (rec.type === 'create_account') {
+              const accountAddr = String(rec.account || '')
+              const funderAddr = String(rec.funder || '')
+              const amt = Number(rec.starting_balance || 0)
+              const isIncoming = accountAddr === activeWalletKey
+              mappedRows.push({
+                id: `hz-${String(rec.id || txHash || mappedRows.length)}`,
+                category: 'TRANSFERS',
+                title: isIncoming
+                  ? 'Account Funded (Stellar Network)'
+                  : `Funded ${shortenStellarKey(accountAddr)}`,
+                code: txHash
+                  ? `TXN-${txHash.slice(0, 8).toUpperCase()}`
+                  : `TXN-${shortenStellarKey(funderAddr)}`,
+                asset: 'XLM',
+                networkLabel: 'Stellar Network',
+                direction: isIncoming ? 'IN' : 'OUT',
+                amount: amt,
+                status: 'COMPLETED',
+                txHash,
+                date: createdAt,
+              })
+            }
+          }
+        }
+
+        setHorizonState({
+          key: activeWalletKey,
+          usdcBalance: usdcTotal,
+          xlmBalance: xlmTotal,
+          rows: mappedRows,
+        })
       })
-      .catch(() => {
-        if (active) setHorizonState({ key: activeWalletKey, rows: [] })
+      .finally(() => {
+        if (active) setRefreshingHorizon(false)
       })
 
     return () => {
       active = false
     }
-  }, [activeWalletKey, networkDisplayName, stellarConfig.horizonUrl])
+  }, [activeWalletKey, horizonRefreshNonce, stellarConfig.horizonUrl])
 
-  // Normalize all wallet ledger transactions + Horizon / user XLM transfers
+  // Normalize all platform vault ledger transactions + Horizon / local Stellar transfers
   const allTransactions = useMemo<NormalizedWalletRow[]>(() => {
     const ledgerTxs = portfolioData.walletSummary?.transactions || []
     const knownHashes = new Set<string>()
@@ -337,15 +419,19 @@ export default function VaultWalletView({
             ? 'ROYALTIES'
             : 'SALES'
 
+      const assetCode = (row.currency || 'USDC').toUpperCase()
+
       return {
         id: row.id,
         category,
         title: row.label,
-        code: row.orderId ? `TXN-${row.orderId}` : `TXN-${row.id.slice(0, 8).toUpperCase()}`,
-        asset: 'XLM',
-        networkLabel: networkDisplayName,
+        code: row.orderId
+          ? `TXN-${row.orderId}`
+          : `TXN-${row.id.slice(0, 8).toUpperCase()}`,
+        asset: assetCode,
+        networkLabel: 'Stewardship Vault',
         direction: row.direction === 'OUTGOING' ? 'OUT' : 'IN',
-        amountXlm: Number(row.amount || 0),
+        amount: Number(row.amount || 0),
         status: normalizeStatus(row.status),
         txHash: row.txHash,
         date: row.date,
@@ -361,26 +447,26 @@ export default function VaultWalletView({
           category: 'TRANSFERS' as const,
           title: item.memo
             ? `${item.memo} · ${shortenStellarKey(item.destination)}`
-            : `XLM Transfer (${shortenStellarKey(item.destination)})`,
+            : `${item.asset} Transfer (${shortenStellarKey(item.destination)})`,
           code: `TXN-${item.txHash.slice(0, 8).toUpperCase()}`,
-          asset: 'XLM',
-          networkLabel: networkDisplayName,
+          asset: item.asset,
+          networkLabel: 'Stellar Network',
           direction: 'OUT' as const,
-          amountXlm: item.amountXlm,
+          amount: item.amount,
           status: 'COMPLETED' as const,
           txHash: item.txHash,
           date: item.date,
         }
       })
 
-    const dedupedHorizon = horizonTransfers.filter(
+    const dedupedHorizon = activeHorizonSnapshot.rows.filter(
       (item) => !item.txHash || !knownHashes.has(item.txHash)
     )
 
     return [...normalizedLocal, ...normalizedLedger, ...dedupedHorizon].sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     )
-  }, [horizonTransfers, localTransfers, networkDisplayName, portfolioData.walletSummary])
+  }, [activeHorizonSnapshot.rows, localTransfers, portfolioData.walletSummary])
 
   const filteredTransactions = useMemo(() => {
     if (activeFilter === 'ALL') return allTransactions
@@ -397,26 +483,46 @@ export default function VaultWalletView({
     setSearchParams(nextParams, { replace: true })
   }
 
-  // Balances: live XLM from Stellar + verified artwork acquisitions total
+  // Live Stellar balances for USDC (trustline) and XLM (native)
   const liveXlmAmount = useMemo(() => {
     if (xlmBalance !== null && xlmBalance !== undefined && xlmBalance !== '') {
       const parsed = Number(xlmBalance)
       if (Number.isFinite(parsed)) return parsed
     }
-    return 0
-  }, [xlmBalance])
+    return activeHorizonSnapshot.xlmBalance
+  }, [activeHorizonSnapshot.xlmBalance, xlmBalance])
 
-  const totalInvestedXlm = useMemo(() => {
+  const liveUsdcAmount = activeHorizonSnapshot.usdcBalance
+
+  const mainDisplayValue = mainCurrency === 'USDC' ? liveUsdcAmount : liveXlmAmount
+
+  // Dynamic Total Invested aggregated strictly from real artwork acquisitions per currency
+  const investedByCurrency = useMemo(() => {
     const acquisitions = allTransactions.filter((t) => t.category === 'ACQUISITIONS')
     const completed = acquisitions.filter((t) => t.status === 'COMPLETED')
     const source = completed.length > 0 ? completed : acquisitions
-    return source.reduce((sum, row) => sum + (Number.isFinite(row.amountXlm) ? row.amountXlm : 0), 0)
+
+    let usdc = 0
+    let xlm = 0
+    for (const row of source) {
+      const amt = Number.isFinite(row.amount) ? row.amount : 0
+      if (row.asset === 'USDC') usdc += amt
+      else if (row.asset === 'XLM') xlm += amt
+    }
+    return { USDC: usdc, XLM: xlm }
   }, [allTransactions])
 
-  const mainDisplayValue =
-    mainUnit === 'USD' ? liveXlmAmount * XLM_TO_USD_ESTIMATE : liveXlmAmount
-  const investedDisplayValue =
-    investedUnit === 'USD' ? totalInvestedXlm * XLM_TO_USD_ESTIMATE : totalInvestedXlm
+  const investedDisplayValue = investedByCurrency[investedCurrency]
+
+  const handleRefreshWallet = async () => {
+    setRefreshingHorizon(true)
+    setHorizonRefreshNonce((n) => n + 1)
+    try {
+      await Promise.all([refreshBalance(activeWalletKey), Promise.resolve(onReload())])
+    } finally {
+      setRefreshingHorizon(false)
+    }
+  }
 
   const handleFriendbotFund = async () => {
     setFundingBusy(true)
@@ -424,6 +530,7 @@ export default function VaultWalletView({
     try {
       await fundWithFriendbot()
       await refreshBalance(activeWalletKey)
+      setHorizonRefreshNonce((n) => n + 1)
     } catch (err) {
       setFriendbotError(
         err instanceof Error ? err.message : 'Testnet Friendbot funding failed.'
@@ -471,7 +578,8 @@ export default function VaultWalletView({
         id: `local-${Date.now()}`,
         txHash: hash,
         destination: dest,
-        amountXlm: amtNum,
+        amount: amtNum,
+        asset: 'XLM',
         memo: cleanMemo,
         date: new Date().toISOString(),
       }
@@ -484,6 +592,7 @@ export default function VaultWalletView({
       setTxDestination('')
       setTxAmount('')
       void refreshBalance(activeWalletKey)
+      setHorizonRefreshNonce((n) => n + 1)
       void onReload()
     } catch (err) {
       setTxStage('IDLE')
@@ -498,72 +607,121 @@ export default function VaultWalletView({
   const activeFilterLabel =
     WALLET_FILTERS.find((f) => f.key === activeFilter)?.label || 'Transactions'
 
+  const surfaceBorderClass = isLight ? 'border-[#0B0B0B]/15' : 'border-white/[0.10]'
+  const popoverSurfaceClass = isLight
+    ? 'bg-[#F8F8F6] border-[#0B0B0B]/15'
+    : 'bg-[#0B0B0B] border-white/[0.14]'
+
   return (
-    <div className="w-full max-w-[1080px] mx-auto space-y-6">
-      {/* 1. Breadcrumb */}
+    <div className="w-full">
+      {/* 1. Open-Canvas Breadcrumb */}
       <nav
         aria-label="Breadcrumb"
-        className="flex items-center gap-2 text-xs sm:text-[13px] tracking-[0.01em]"
+        className="hidden md:flex items-center gap-2 font-sans text-[13px] mb-6"
       >
-        <span className="text-[#8A8A8A]">My Vault</span>
-        <span className="text-[#525252]">/</span>
-        <span className="text-white font-medium">Wallet</span>
+        <span
+          className={
+            isLight ? 'text-[#0B0B0B]/45 font-normal' : 'text-[#6E6E73] font-normal'
+          }
+        >
+          My Vault
+        </span>
+        <span className={isLight ? 'text-[#0B0B0B]/30' : 'text-[#4A4A4E]'}>/</span>
+        <span
+          className={isLight ? 'text-[#0B0B0B] font-medium' : 'text-white font-medium'}
+        >
+          Wallet
+        </span>
       </nav>
 
-      {/* 2. Wallet Connection Header Card */}
+      {/* 2. Top Wallet Bar (Identical interior surface to outer canvas) */}
       <div
         ref={headerCardRef}
-        className="relative rounded-2xl border border-[#242424] bg-[#121212] px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        className={`relative w-full rounded-[16px] bg-transparent border ${surfaceBorderClass} px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 mb-5`}
       >
-        <div className="flex flex-wrap items-center gap-3.5 min-w-0">
-          <div className="w-10 h-10 rounded-full border border-[#2C2C2C] bg-[#161616] flex items-center justify-center shrink-0">
-            <Wallet className="w-4 h-4 text-[#E5E5E5]" />
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div
+            className={`w-8 h-8 rounded-full border bg-transparent flex items-center justify-center shrink-0 ${
+              isLight
+                ? 'border-[#0B0B0B]/15 text-[#0B0B0B]/80'
+                : 'border-white/[0.12] text-white/80'
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
           </div>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-sm sm:text-[15px] font-semibold text-white tracking-[-0.01em]">
-                YourWallet
-              </span>
-              <span
-                title={
-                  isWrongNetwork
-                    ? 'Freighter is on Mainnet — switch to Testnet'
-                    : walletConnected
-                      ? 'Freighter Testnet Connected'
-                      : activeWalletKey
-                        ? 'Saved address (Freighter offline)'
-                        : 'Not connected'
-                }
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isWrongNetwork
-                    ? 'bg-amber-400'
-                    : walletConnected
-                      ? 'bg-emerald-400'
-                      : 'bg-[#525252]'
-                }`}
-              />
-            </div>
-            <p className="text-xs font-mono text-[#8A8A8A] mt-0.5 truncate">
-              {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not connected'}
-            </p>
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-[13px] font-medium whitespace-nowrap ${
+                isLight ? 'text-[#0B0B0B]' : 'text-white'
+              }`}
+            >
+              YourWallet
+            </span>
+            <span
+              title={
+                isWrongNetwork
+                  ? 'Freighter is on Mainnet — switch to Testnet'
+                  : walletConnected
+                    ? 'Freighter Testnet Connected'
+                    : activeWalletKey
+                      ? 'Saved address (Freighter offline)'
+                      : 'Not connected'
+              }
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                isWrongNetwork
+                  ? 'bg-amber-400'
+                  : walletConnected
+                    ? 'bg-emerald-400'
+                    : isLight
+                      ? 'bg-[#0B0B0B]/25'
+                      : 'bg-white/25'
+              }`}
+            />
           </div>
 
-          <span aria-hidden="true" className="h-6 w-px bg-[#2A2A2A] mx-0.5" />
+          <span
+            className={`font-mono text-[13px] tracking-[0.02em] truncate ${
+              isLight ? 'text-[#0B0B0B]/55' : 'text-white/55'
+            }`}
+          >
+            {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not connected'}
+          </span>
 
-          <div className="flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`h-4 w-px mx-1 shrink-0 ${
+              isLight ? 'bg-[#0B0B0B]/15' : 'bg-white/[0.14]'
+            }`}
+          />
+
+          <div className="flex items-center gap-1">
             <button
               type="button"
               disabled={!activeWalletKey}
               onClick={() => activeWalletKey && onCopyText('wallet-header', activeWalletKey)}
               aria-label="Copy Stellar public key"
               title={activeWalletKey ? 'Copy public key' : 'No address to copy'}
-              className="inline-flex items-center gap-1 rounded-lg p-1.5 text-[#8A8A8A] hover:text-white hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+              className={`inline-flex items-center gap-1 rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'text-[#0B0B0B]/45 hover:text-[#0B0B0B]'
+                  : 'text-white/45 hover:text-white'
+              }`}
             >
               {copiedKey === 'wallet-header' ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-[10px] font-mono text-emerald-400">Copied</span>
+                  <Check
+                    className={`w-3.5 h-3.5 ${
+                      isLight ? 'text-emerald-700' : 'text-emerald-400'
+                    }`}
+                  />
+                  <span
+                    className={`text-[10px] font-mono ${
+                      isLight ? 'text-emerald-700' : 'text-emerald-400'
+                    }`}
+                  >
+                    Copied
+                  </span>
                 </>
               ) : (
                 <Copy className="w-3.5 h-3.5" />
@@ -572,11 +730,33 @@ export default function VaultWalletView({
 
             <button
               type="button"
+              onClick={() => void handleRefreshWallet()}
+              aria-label="Refresh Stellar balance and transactions"
+              title="Refresh Stellar balance & transactions"
+              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+                isLight
+                  ? 'text-[#0B0B0B]/45 hover:text-[#0B0B0B]'
+                  : 'text-white/45 hover:text-white'
+              }`}
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  refreshingHorizon || balanceLoading ? 'animate-spin' : ''
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
               disabled={updatingWalletBinding || walletConnecting}
               onClick={() => void onConnectAndBind()}
               aria-label="Add or switch Stellar wallet"
               title="Add or switch Freighter wallet"
-              className="rounded-lg p-1.5 text-[#8A8A8A] hover:text-white hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-40"
+              className={`rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+                isLight
+                  ? 'text-[#0B0B0B]/45 hover:text-[#0B0B0B]'
+                  : 'text-white/45 hover:text-white'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -586,7 +766,11 @@ export default function VaultWalletView({
               onClick={() => setWalletDropdownOpen((prev) => !prev)}
               aria-label="Toggle Stellar network details"
               aria-expanded={walletDropdownOpen}
-              className="rounded-lg p-1.5 text-[#8A8A8A] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+                isLight
+                  ? 'text-[#0B0B0B]/45 hover:text-[#0B0B0B]'
+                  : 'text-white/45 hover:text-white'
+              }`}
             >
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform duration-200 ${
@@ -601,9 +785,9 @@ export default function VaultWalletView({
           type="button"
           disabled={updatingWalletBinding || walletConnecting}
           onClick={() => void onConnectAndBind()}
-          className="rounded-[6px] bg-white text-black px-4 py-2.5 text-xs sm:text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer shrink-0 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[6px] bg-white text-[#0B0B0B] text-[12px] font-medium hover:opacity-90 transition-opacity cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
         >
-          <Wallet className="w-4 h-4 shrink-0" />
+          <Wallet className="w-3.5 h-3.5 shrink-0" />
           <span>
             {updatingWalletBinding || walletConnecting
               ? 'Connecting Freighter...'
@@ -613,18 +797,30 @@ export default function VaultWalletView({
 
         {/* Dropdown Details for Stellar Network & Disconnect */}
         {walletDropdownOpen && (
-          <div className="absolute left-5 sm:left-6 top-[calc(100%+8px)] z-30 w-[min(calc(100%-2.5rem),340px)] rounded-2xl border border-[#242424] bg-[#161616] p-4 shadow-2xl space-y-3">
+          <div
+            className={`absolute left-5 top-[calc(100%+8px)] z-30 w-[min(calc(100%-2.5rem),340px)] rounded-[16px] border ${popoverSurfaceClass} p-4 shadow-2xl space-y-3`}
+          >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#8A8A8A]">
+              <span
+                className={`text-[10px] font-mono uppercase tracking-[0.18em] ${
+                  isLight ? 'text-[#0B0B0B]/55' : 'text-white/55'
+                }`}
+              >
                 NETWORK STATUS
               </span>
               <span
                 className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border ${
                   isWrongNetwork
-                    ? 'border-amber-600/60 bg-amber-950/30 text-amber-300'
+                    ? isLight
+                      ? 'border-amber-600/40 text-amber-700'
+                      : 'border-amber-500/40 text-amber-300'
                     : walletConnected
-                      ? 'border-emerald-600/60 bg-emerald-950/30 text-emerald-300'
-                      : 'border-[#333333] text-[#8A8A8A]'
+                      ? isLight
+                        ? 'border-emerald-600/40 text-emerald-700'
+                        : 'border-emerald-500/40 text-emerald-300'
+                      : isLight
+                        ? 'border-[#0B0B0B]/20 text-[#0B0B0B]/55'
+                        : 'border-white/[0.14] text-white/55'
                 }`}
               >
                 {isWrongNetwork
@@ -635,18 +831,24 @@ export default function VaultWalletView({
               </span>
             </div>
 
-            <div className="rounded-xl border border-[#242424] bg-[#121212] p-3 space-y-1">
-              <p className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#737373]">
+            <div className={`rounded-[10px] border ${surfaceBorderClass} bg-transparent p-3 space-y-1`}>
+              <p
+                className={`text-[10px] font-mono uppercase tracking-[0.16em] ${
+                  isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                }`}
+              >
                 STELLAR PUBLIC KEY
               </p>
-              <p className="text-[11px] font-mono text-white break-all">
+              <p
+                className={`text-[11px] font-mono break-all ${
+                  isLight ? 'text-[#0B0B0B]' : 'text-white'
+                }`}
+              >
                 {activeWalletKey || 'No Stellar key connected yet'}
               </p>
             </div>
 
-            {friendbotError && (
-              <p className="text-[11px] text-red-400">{friendbotError}</p>
-            )}
+            {friendbotError && <p className="text-[11px] text-red-400">{friendbotError}</p>}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {walletConnected && accountNeedsFunding && stellarConfig.network !== 'PUBLIC' && (
@@ -654,7 +856,11 @@ export default function VaultWalletView({
                   type="button"
                   disabled={fundingBusy}
                   onClick={() => void handleFriendbotFund()}
-                  className="rounded-lg border border-[#333333] px-3 py-1.5 text-[11px] text-white hover:border-white transition-colors cursor-pointer disabled:opacity-50"
+                  className={`rounded-lg border px-3 py-1.5 text-[11px] transition-colors cursor-pointer disabled:opacity-50 ${
+                    isLight
+                      ? 'border-[#0B0B0B]/25 text-[#0B0B0B] hover:border-[#0B0B0B]'
+                      : 'border-white/[0.16] text-white hover:border-white'
+                  }`}
                 >
                   {fundingBusy ? 'Funding...' : 'Fund Testnet XLM'}
                 </button>
@@ -667,21 +873,29 @@ export default function VaultWalletView({
                   }/account/${activeWalletKey}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-[#A3A3A3] hover:text-white underline"
+                  className={`inline-flex items-center gap-1 text-[11px] underline ${
+                    isLight
+                      ? 'text-[#0B0B0B]/65 hover:text-[#0B0B0B]'
+                      : 'text-white/65 hover:text-white'
+                  }`}
                 >
                   <span>Stellar Expert</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
 
-              {walletConnected && (
+              {activeWalletKey && (
                 <button
                   type="button"
                   onClick={() => {
-                    disconnectWallet()
+                    void disconnectWallet().then(() => onReload())
                     setWalletDropdownOpen(false)
                   }}
-                  className="ml-auto rounded-lg border border-[#333333] px-3 py-1.5 text-[11px] text-[#8A8A8A] hover:text-white hover:border-[#555555] transition-colors cursor-pointer"
+                  className={`ml-auto rounded-lg border px-3 py-1.5 text-[11px] transition-colors cursor-pointer ${
+                    isLight
+                      ? 'border-[#0B0B0B]/20 text-[#0B0B0B]/65 hover:text-[#0B0B0B] hover:border-[#0B0B0B]/45'
+                      : 'border-white/[0.14] text-white/60 hover:text-white hover:border-white/35'
+                  }`}
                 >
                   Disconnect
                 </button>
@@ -691,13 +905,19 @@ export default function VaultWalletView({
         )}
       </div>
 
-      {/* 3. Summary Grid (Main Account + Total Invested) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      {/* 3. Asymmetric 2-Column Metric Cards Row (Identical interior surface to outer canvas) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-5 mb-5">
         {/* Left Card: Main Account */}
-        <div className="rounded-2xl border border-[#242424] bg-[#121212] p-6 sm:p-7 flex flex-col justify-between gap-5">
-          <div className="space-y-4">
+        <div
+          className={`rounded-[16px] bg-transparent border ${surfaceBorderClass} p-6 flex flex-col justify-between min-h-[168px]`}
+        >
+          <div>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs sm:text-[13px] font-normal text-[#8A8A8A]">
+              <p
+                className={`text-[13px] font-normal ${
+                  isLight ? 'text-[#0B0B0B]/65' : 'text-white/65'
+                }`}
+              >
                 Main Account
               </p>
               {walletConnected && accountNeedsFunding && stellarConfig.network !== 'PUBLIC' && (
@@ -705,142 +925,218 @@ export default function VaultWalletView({
                   type="button"
                   disabled={fundingBusy}
                   onClick={() => void handleFriendbotFund()}
-                  className="text-[10px] font-mono uppercase tracking-[0.14em] text-amber-300 hover:underline cursor-pointer"
+                  className={`text-[10px] font-mono uppercase tracking-[0.14em] hover:underline cursor-pointer ${
+                    isLight ? 'text-amber-700' : 'text-amber-400'
+                  }`}
                 >
                   {fundingBusy ? 'Funding...' : '+ Fund Testnet'}
                 </button>
               )}
             </div>
 
-            <div className="flex items-baseline gap-2.5 flex-wrap">
-              <p className="text-3xl sm:text-[38px] font-light tabular-nums tracking-tight text-white leading-none">
-                {mainUnit === 'USD' ? '$' : ''}
+            <div className="flex items-baseline gap-2.5 mt-4 mb-5 flex-wrap">
+              <p
+                className={`font-sans text-[34px] sm:text-[38px] font-normal tracking-[-0.02em] tabular-nums leading-none ${
+                  isLight ? 'text-[#0B0B0B]' : 'text-white'
+                }`}
+              >
                 {formatAmountNumber(mainDisplayValue)}
               </p>
 
-              <div ref={mainUnitRef} className="relative inline-block">
+              <div ref={mainCurrencyRef} className="relative inline-block">
                 <button
                   type="button"
                   onClick={() =>
-                    setOpenUnitMenu((prev) => (prev === 'main' ? null : 'main'))
+                    setOpenCurrencyMenu((prev) => (prev === 'main' ? null : 'main'))
                   }
-                  aria-label="Select Main Account display unit"
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-[#A3A3A3] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                  aria-label="Select Main Account currency"
+                  aria-haspopup="listbox"
+                  aria-expanded={openCurrencyMenu === 'main'}
+                  className={`inline-flex items-center gap-1.5 text-[13px] font-normal cursor-pointer transition-colors ${
+                    isLight
+                      ? 'text-[#0B0B0B]/60 hover:text-[#0B0B0B]'
+                      : 'text-white/60 hover:text-white'
+                  }`}
                 >
-                  <span>{mainUnit}</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>{mainCurrency}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      openCurrencyMenu === 'main' ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
 
-                {openUnitMenu === 'main' && (
-                  <div className="absolute left-0 top-[calc(100%+4px)] z-20 w-24 rounded-xl border border-[#242424] bg-[#161616] p-1 shadow-xl">
-                    {(['XLM', 'USD'] as const).map((unit) => (
-                      <button
-                        key={unit}
-                        type="button"
-                        onClick={() => {
-                          setMainUnit(unit)
-                          setOpenUnitMenu(null)
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                          mainUnit === unit
-                            ? 'bg-white text-black font-medium'
-                            : 'text-[#CCCCCC] hover:bg-white/5'
-                        }`}
-                      >
-                        {unit}
-                      </button>
-                    ))}
+                {openCurrencyMenu === 'main' && (
+                  <div
+                    role="listbox"
+                    aria-label="Main Account currency options"
+                    className={`absolute left-0 top-[calc(100%+6px)] border ${popoverSurfaceClass} rounded-[10px] py-1 min-w-[92px] z-30 shadow-xl`}
+                  >
+                    {CURRENCY_OPTIONS.map((unit) => {
+                      const selected = mainCurrency === unit
+                      return (
+                        <button
+                          key={unit}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setMainCurrency(unit)
+                            setOpenCurrencyMenu(null)
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-[12px] cursor-pointer transition-colors ${
+                            selected
+                              ? isLight
+                                ? 'bg-[#0B0B0B]/10 text-[#0B0B0B] font-medium'
+                                : 'bg-white/[0.12] text-white font-medium'
+                              : isLight
+                                ? 'text-[#0B0B0B]/70 hover:bg-[#0B0B0B]/[0.05]'
+                                : 'text-white/70 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          {unit}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
               </div>
             </div>
           </div>
 
-          <p className="text-[11px] sm:text-xs text-[#737373] leading-relaxed m-0">
+          <p
+            className={`text-[11px] leading-relaxed ${
+              isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+            }`}
+          >
             Integrated with the Stellar wallet. Balances and transactions are read directly from
-            the Stellar network.
+            the Stellar network
           </p>
         </div>
 
-        {/* Right Card: Total Invested */}
-        <div className="rounded-2xl border border-[#242424] bg-[#121212] p-6 sm:p-7 flex flex-col justify-between gap-5">
-          <div className="space-y-4">
-            <p className="text-xs sm:text-[13px] font-normal text-[#8A8A8A]">
-              Total Invested
+        {/* Right Card: Total invested */}
+        <div
+          className={`rounded-[16px] bg-transparent border ${surfaceBorderClass} p-6 flex flex-col justify-between min-h-[168px]`}
+        >
+          <div>
+            <p
+              className={`text-[13px] font-normal ${
+                isLight ? 'text-[#0B0B0B]/65' : 'text-white/65'
+              }`}
+            >
+              Total invested
             </p>
 
-            <div className="flex items-baseline gap-2.5 flex-wrap">
-              <p className="text-3xl sm:text-[38px] font-light tabular-nums tracking-tight text-white leading-none">
-                {investedUnit === 'USD' ? '$' : ''}
+            <div className="flex items-baseline gap-2.5 mt-4 mb-5 flex-wrap">
+              <p
+                className={`font-sans text-[34px] sm:text-[38px] font-normal tracking-[-0.02em] tabular-nums leading-none ${
+                  isLight ? 'text-[#0B0B0B]' : 'text-white'
+                }`}
+              >
                 {formatAmountNumber(investedDisplayValue)}
               </p>
 
-              <div ref={investedUnitRef} className="relative inline-block">
+              <div ref={investedCurrencyRef} className="relative inline-block">
                 <button
                   type="button"
                   onClick={() =>
-                    setOpenUnitMenu((prev) => (prev === 'invested' ? null : 'invested'))
+                    setOpenCurrencyMenu((prev) => (prev === 'invested' ? null : 'invested'))
                   }
-                  aria-label="Select Total Invested display unit"
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-[#A3A3A3] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                  aria-label="Select Total invested currency"
+                  aria-haspopup="listbox"
+                  aria-expanded={openCurrencyMenu === 'invested'}
+                  className={`inline-flex items-center gap-1.5 text-[13px] font-normal cursor-pointer transition-colors ${
+                    isLight
+                      ? 'text-[#0B0B0B]/60 hover:text-[#0B0B0B]'
+                      : 'text-white/60 hover:text-white'
+                  }`}
                 >
-                  <span>{investedUnit}</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>{investedCurrency}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      openCurrencyMenu === 'invested' ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
 
-                {openUnitMenu === 'invested' && (
-                  <div className="absolute left-0 top-[calc(100%+4px)] z-20 w-24 rounded-xl border border-[#242424] bg-[#161616] p-1 shadow-xl">
-                    {(['XLM', 'USD'] as const).map((unit) => (
-                      <button
-                        key={unit}
-                        type="button"
-                        onClick={() => {
-                          setInvestedUnit(unit)
-                          setOpenUnitMenu(null)
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                          investedUnit === unit
-                            ? 'bg-white text-black font-medium'
-                            : 'text-[#CCCCCC] hover:bg-white/5'
-                        }`}
-                      >
-                        {unit}
-                      </button>
-                    ))}
+                {openCurrencyMenu === 'invested' && (
+                  <div
+                    role="listbox"
+                    aria-label="Total invested currency options"
+                    className={`absolute left-0 top-[calc(100%+6px)] border ${popoverSurfaceClass} rounded-[10px] py-1 min-w-[92px] z-30 shadow-xl`}
+                  >
+                    {CURRENCY_OPTIONS.map((unit) => {
+                      const selected = investedCurrency === unit
+                      return (
+                        <button
+                          key={unit}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setInvestedCurrency(unit)
+                            setOpenCurrencyMenu(null)
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-[12px] cursor-pointer transition-colors ${
+                            selected
+                              ? isLight
+                                ? 'bg-[#0B0B0B]/10 text-[#0B0B0B] font-medium'
+                                : 'bg-white/[0.12] text-white font-medium'
+                              : isLight
+                                ? 'text-[#0B0B0B]/70 hover:bg-[#0B0B0B]/[0.05]'
+                                : 'text-white/70 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          {unit}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
               </div>
             </div>
           </div>
 
-          <p className="text-[11px] sm:text-xs text-[#737373] leading-relaxed m-0">
+          <p
+            className={`text-[11px] leading-relaxed ${
+              isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+            }`}
+          >
             Total amount spent on artwork acquisitions.
           </p>
         </div>
       </div>
 
       {/* 4. Primary Outlined Action Pill */}
-      <div>
+      <div className="mb-7">
         <button
           type="button"
           onClick={handleOpenCreateTxModal}
-          className="rounded-full border border-[#323232] bg-transparent px-6 py-2.5 text-xs sm:text-[13px] font-normal text-white hover:border-white transition-colors cursor-pointer"
+          className={`inline-flex items-center justify-center rounded-full bg-transparent border px-5 py-2.5 text-[12.5px] font-normal transition-colors cursor-pointer ${
+            isLight
+              ? 'border-[#0B0B0B]/20 text-[#0B0B0B]/85 hover:border-[#0B0B0B]/50 hover:text-[#0B0B0B]'
+              : 'border-white/[0.16] text-white/85 hover:border-white/40 hover:text-white'
+          }`}
         >
           Create a new transaction
         </button>
       </div>
 
-      {/* 5. Transaction History + 5 Category Filter Pills + 4-Column Table */}
-      <section className="space-y-4 pt-1">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <h2 className="text-base sm:text-lg font-medium text-white tracking-[-0.01em] m-0">
+      {/* 5. Transaction History + Category Filter Pills + 4-Column Table */}
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+          <h2
+            className={`text-[14px] font-medium ${
+              isLight ? 'text-[#0B0B0B]/90' : 'text-white/90'
+            }`}
+          >
             Transaction History
           </h2>
 
           <div
             role="tablist"
             aria-label="Transaction history category filters"
-            className="flex flex-wrap items-center gap-2"
+            className="flex flex-wrap items-center gap-1.5"
           >
             {WALLET_FILTERS.map((filter) => {
               const selected = activeFilter === filter.key
@@ -851,10 +1147,14 @@ export default function VaultWalletView({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => handleSelectFilter(filter.key)}
-                  className={`rounded-full px-3.5 py-1.5 text-[11px] sm:text-xs border transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`rounded-full px-3 py-1 text-[11px] border transition-colors cursor-pointer whitespace-nowrap ${
                     selected
-                      ? 'bg-white text-black border-white font-medium'
-                      : 'border-[#2A2A2A] bg-transparent text-[#8A8A8A] hover:text-white hover:border-[#444444]'
+                      ? isLight
+                        ? 'border-[#0B0B0B] bg-[#0B0B0B]/10 text-[#0B0B0B] font-medium'
+                        : 'border-white/40 bg-white/[0.10] text-white font-medium'
+                      : isLight
+                        ? 'border-[#0B0B0B]/15 bg-transparent text-[#0B0B0B]/55 hover:text-[#0B0B0B] hover:border-[#0B0B0B]/35'
+                        : 'border-white/[0.12] bg-transparent text-white/50 hover:text-white/85 hover:border-white/25'
                   }`}
                 >
                   {filter.label}
@@ -864,120 +1164,197 @@ export default function VaultWalletView({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#242424] bg-[#121212] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left">
-              <thead>
-                <tr className="border-b border-[#242424]">
-                  <th className="py-3.5 px-5 sm:px-6 text-[11px] font-medium text-[#8A8A8A] tracking-[0.04em]">
-                    Transaction Detail
-                  </th>
-                  <th className="py-3.5 px-4 text-[11px] font-medium text-[#8A8A8A] tracking-[0.04em]">
-                    Asset / Network
-                  </th>
-                  <th className="py-3.5 px-4 text-[11px] font-medium text-[#8A8A8A] tracking-[0.04em]">
-                    Amount
-                  </th>
-                  <th className="py-3.5 px-5 sm:px-6 text-[11px] font-medium text-[#8A8A8A] tracking-[0.04em] text-right">
-                    Status / Date
-                  </th>
+        <div
+          className={`w-full rounded-[16px] bg-transparent border ${surfaceBorderClass} overflow-x-auto`}
+        >
+          <table className="w-full min-w-[640px] border-collapse">
+            <thead>
+              <tr
+                className={`border-b ${
+                  isLight ? 'border-[#0B0B0B]/10' : 'border-white/[0.08]'
+                }`}
+              >
+                <th
+                  className={`text-left px-6 py-4 text-[11px] font-normal ${
+                    isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                  }`}
+                >
+                  Transaction Detail
+                </th>
+                <th
+                  className={`text-left px-6 py-4 text-[11px] font-normal ${
+                    isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                  }`}
+                >
+                  Asset / Network
+                </th>
+                <th
+                  className={`text-right px-6 py-4 text-[11px] font-normal ${
+                    isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                  }`}
+                >
+                  Amount
+                </th>
+                <th
+                  className={`text-right px-6 py-4 text-[11px] font-normal ${
+                    isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                  }`}
+                >
+                  Status / Date
+                </th>
+              </tr>
+            </thead>
+            <tbody
+              className={`divide-y ${
+                isLight ? 'divide-[#0B0B0B]/10' : 'divide-white/[0.08]'
+              }`}
+            >
+              {filteredTransactions.length === 0 ? (
+                <tr className="bg-transparent">
+                  <td colSpan={4} className="px-6 py-12 text-center">
+                    <p
+                      className={`text-[13px] font-normal ${
+                        isLight ? 'text-[#0B0B0B]/80' : 'text-white/80'
+                      }`}
+                    >
+                      {activeFilter === 'ALL'
+                        ? 'No transactions recorded yet.'
+                        : `No ${activeFilterLabel.toLowerCase()} recorded yet.`}
+                    </p>
+                    <p
+                      className={`text-[11px] mt-1.5 ${
+                        isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                      }`}
+                    >
+                      {activeWalletKey
+                        ? 'Completed Freighter transfers and stewardship settlements will appear here automatically.'
+                        : 'Connect your Freighter Stellar wallet to read live network balances and transactions.'}
+                    </p>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1E1E1E]">
-                {filteredTransactions.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-6 py-12 text-center">
-                      <p className="text-sm text-white font-light">
-                        {activeFilter === 'ALL'
-                          ? 'No transactions recorded yet.'
-                          : `No ${activeFilterLabel.toLowerCase()} recorded yet.`}
-                      </p>
-                      <p className="text-xs text-[#737373] mt-1.5">
-                        {activeWalletKey
-                          ? 'Completed Freighter transactions and ledger activity will appear here automatically.'
-                          : 'Connect your Freighter Stellar wallet to read live network transfers and balances.'}
-                      </p>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredTransactions.map((row) => {
-                    const explorerUrl = buildStellarExpertTxUrl(
-                      row.txHash,
-                      stellarConfig.explorerTxBaseUrl
-                    )
+              ) : (
+                filteredTransactions.map((row) => {
+                  const explorerUrl = buildStellarExpertTxUrl(
+                    row.txHash,
+                    stellarConfig.explorerTxBaseUrl
+                  )
 
-                    const badgeStyle =
-                      row.status === 'COMPLETED'
-                        ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300'
-                        : row.status === 'FAILED'
-                          ? 'border-red-700/50 bg-red-950/30 text-red-300'
-                          : 'border-amber-700/50 bg-amber-950/30 text-amber-300'
+                  const badgeStyle =
+                    row.status === 'COMPLETED'
+                      ? isLight
+                        ? 'bg-emerald-600/10 text-emerald-700 border border-emerald-600/25'
+                        : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25'
+                      : row.status === 'FAILED'
+                        ? isLight
+                          ? 'bg-red-600/10 text-red-700 border border-red-600/25'
+                          : 'bg-red-500/15 text-red-400 border border-red-500/25'
+                        : isLight
+                          ? 'bg-amber-600/10 text-amber-700 border border-amber-600/25'
+                          : 'bg-amber-500/15 text-amber-400 border border-amber-500/25'
 
-                    return (
-                      <tr
-                        key={row.id}
-                        className="hover:bg-white/[0.02] transition-colors"
-                      >
-                        <td className="py-4 px-5 sm:px-6 align-middle">
-                          <p className="text-xs sm:text-[13px] font-medium text-white">
-                            {row.title}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-[11px] font-mono text-[#737373]">
-                              {row.code}
-                            </span>
-                            {explorerUrl && (
-                              <a
-                                href={explorerUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label="View transaction on Stellar Expert"
-                                className="inline-flex items-center gap-1 text-[10px] font-mono text-[#8A8A8A] hover:text-white underline"
-                              >
-                                <span>Explorer</span>
-                                <ExternalLink className="w-2.5 h-2.5" />
-                              </a>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="py-4 px-4 align-middle">
-                          <p className="text-xs sm:text-[13px] font-medium text-white">
-                            {row.asset}
-                          </p>
-                          <p className="text-[11px] text-[#737373] mt-0.5">
-                            {row.networkLabel}
-                          </p>
-                        </td>
-
-                        <td className="py-4 px-4 align-middle">
+                  return (
+                    <tr
+                      key={row.id}
+                      className={`bg-transparent transition-colors ${
+                        isLight ? 'hover:bg-[#0B0B0B]/[0.02]' : 'hover:bg-white/[0.02]'
+                      }`}
+                    >
+                      <td className="px-6 py-4 text-left align-middle">
+                        <p
+                          className={`text-[13px] font-medium ${
+                            isLight ? 'text-[#0B0B0B]' : 'text-white'
+                          }`}
+                        >
+                          {row.title}
+                        </p>
+                        <div className="flex items-center gap-2 mt-1">
                           <span
-                            className={`text-xs sm:text-[13px] font-mono font-medium tabular-nums ${
-                              row.direction === 'IN' ? 'text-emerald-300' : 'text-[#CCCCCC]'
+                            className={`text-[11px] font-mono ${
+                              isLight ? 'text-[#0B0B0B]/45' : 'text-white/40'
                             }`}
                           >
-                            {row.direction === 'IN' ? '+' : '-'}
-                            {formatAmountNumber(row.amountXlm)} {row.asset}
+                            {row.code}
                           </span>
-                        </td>
+                          {explorerUrl && (
+                            <a
+                              href={explorerUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label="View transaction on Stellar Expert"
+                              className={`inline-flex items-center gap-1 text-[10px] font-mono underline ${
+                                isLight
+                                  ? 'text-[#0B0B0B]/55 hover:text-[#0B0B0B]'
+                                  : 'text-white/50 hover:text-white'
+                              }`}
+                            >
+                              <span>Explorer</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                        </div>
+                      </td>
 
-                        <td className="py-4 px-5 sm:px-6 align-middle text-right">
-                          <span
-                            className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-[0.08em] ${badgeStyle}`}
-                          >
-                            {row.status}
-                          </span>
-                          <p className="text-[11px] text-[#737373] mt-1">
-                            {formatShortDate(row.date)}
-                          </p>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                      <td className="px-6 py-4 text-left align-middle">
+                        <p
+                          className={`text-[13px] font-medium ${
+                            isLight ? 'text-[#0B0B0B]' : 'text-white'
+                          }`}
+                        >
+                          {row.asset}
+                        </p>
+                        <p
+                          className={`text-[11px] mt-1 ${
+                            isLight ? 'text-[#0B0B0B]/45' : 'text-white/40'
+                          }`}
+                        >
+                          {row.networkLabel}
+                        </p>
+                      </td>
+
+                      <td className="px-6 py-4 text-right align-middle whitespace-nowrap">
+                        <span
+                          className={`font-medium text-[13px] tabular-nums ${
+                            row.direction === 'IN'
+                              ? isLight
+                                ? 'text-emerald-700'
+                                : 'text-emerald-400'
+                              : isLight
+                                ? 'text-[#0B0B0B]'
+                                : 'text-white'
+                          }`}
+                        >
+                          {row.direction === 'IN' ? '+' : '-'}
+                          {formatAmountNumber(row.amount)}
+                        </span>
+                        <span
+                          className={`text-[10.5px] ml-1 font-normal ${
+                            isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                          }`}
+                        >
+                          {row.asset}
+                        </span>
+                      </td>
+
+                      <td className="px-6 py-4 text-right align-middle whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.06em] ${badgeStyle}`}
+                        >
+                          {row.status}
+                        </span>
+                        <p
+                          className={`text-[11px] mt-1.5 ${
+                            isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                          }`}
+                        >
+                          {formatShortDate(row.date)}
+                        </p>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -1002,16 +1379,22 @@ export default function VaultWalletView({
           >
             <div
               data-lenis-prevent
-              className="w-full max-w-md rounded-2xl border border-[#242424] bg-[#121212] p-6 space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto overscroll-contain"
+              className={`w-full max-w-md rounded-[16px] border ${popoverSurfaceClass} p-6 space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto overscroll-contain`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#737373]">
+                  <p
+                    className={`text-[10px] font-mono uppercase tracking-[0.2em] ${
+                      isLight ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                    }`}
+                  >
                     {networkDisplayName}
                   </p>
                   <h3
                     id="wallet-send-xlm-title"
-                    className="text-lg font-light text-white mt-1"
+                    className={`text-lg font-light mt-1 ${
+                      isLight ? 'text-[#0B0B0B]' : 'text-white'
+                    }`}
                   >
                     Create Stellar XLM Transaction
                   </h3>
@@ -1021,22 +1404,32 @@ export default function VaultWalletView({
                   disabled={txStage === 'SIGNING_FREIGHTER' || txStage === 'SUBMITTING_STELLAR'}
                   onClick={() => setCreateTxOpen(false)}
                   aria-label="Close transaction modal"
-                  className="rounded-lg p-1.5 text-[#8A8A8A] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+                  className={`rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+                    isLight
+                      ? 'text-[#0B0B0B]/55 hover:text-[#0B0B0B]'
+                      : 'text-white/55 hover:text-white'
+                  }`}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {!walletConnected && (
-                <div className="rounded-xl border border-amber-700/50 bg-amber-950/30 p-3.5 flex items-center justify-between gap-3">
-                  <p className="text-xs text-amber-300">
+                <div
+                  className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
+                    isLight
+                      ? 'border-amber-600/35 bg-amber-500/10'
+                      : 'border-amber-500/35 bg-amber-500/10'
+                  }`}
+                >
+                  <p className={`text-xs ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
                     Connect Freighter first to sign and broadcast an XLM transfer.
                   </p>
                   <button
                     type="button"
                     disabled={walletConnecting}
                     onClick={() => void onConnectAndBind()}
-                    className="rounded-lg bg-white text-black px-3 py-1.5 text-[11px] font-medium shrink-0 cursor-pointer"
+                    className="rounded-lg bg-white text-[#0B0B0B] px-3 py-1.5 text-[11px] font-medium shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
                   >
                     Connect
                   </button>
@@ -1045,7 +1438,11 @@ export default function VaultWalletView({
 
               <form onSubmit={(e) => void handleSubmitTransfer(e)} className="space-y-4">
                 <div>
-                  <label className="block text-[11px] uppercase tracking-[0.16em] text-[#8A8A8A] mb-1.5">
+                  <label
+                    className={`block text-[11px] uppercase tracking-[0.16em] mb-1.5 ${
+                      isLight ? 'text-[#0B0B0B]/60' : 'text-white/60'
+                    }`}
+                  >
                     Recipient Stellar Address
                   </label>
                   <input
@@ -1054,16 +1451,28 @@ export default function VaultWalletView({
                     value={txDestination}
                     onChange={(e) => setTxDestination(e.target.value)}
                     placeholder="G..."
-                    className="w-full rounded-lg border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 text-xs font-mono text-white focus:border-white focus:outline-none"
+                    className={`w-full rounded-lg border px-3.5 py-2.5 text-xs font-mono bg-transparent focus:outline-none ${
+                      isLight
+                        ? 'border-[#0B0B0B]/20 text-[#0B0B0B] focus:border-[#0B0B0B]'
+                        : 'border-white/[0.14] text-white focus:border-white'
+                    }`}
                   />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-1.5">
-                    <label className="uppercase tracking-[0.16em] text-[#8A8A8A]">
+                    <label
+                      className={`uppercase tracking-[0.16em] ${
+                        isLight ? 'text-[#0B0B0B]/60' : 'text-white/60'
+                      }`}
+                    >
                       Amount (XLM)
                     </label>
-                    <span className="font-mono text-[#737373]">
+                    <span
+                      className={`font-mono ${
+                        isLight ? 'text-[#0B0B0B]/50' : 'text-white/45'
+                      }`}
+                    >
                       Available: {formatAmountNumber(liveXlmAmount)} XLM
                     </span>
                   </div>
@@ -1075,12 +1484,20 @@ export default function VaultWalletView({
                     value={txAmount}
                     onChange={(e) => setTxAmount(e.target.value)}
                     placeholder="10.00"
-                    className="w-full rounded-lg border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 text-xs font-mono text-white focus:border-white focus:outline-none"
+                    className={`w-full rounded-lg border px-3.5 py-2.5 text-xs font-mono bg-transparent focus:outline-none ${
+                      isLight
+                        ? 'border-[#0B0B0B]/20 text-[#0B0B0B] focus:border-[#0B0B0B]'
+                        : 'border-white/[0.14] text-white focus:border-white'
+                    }`}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] uppercase tracking-[0.16em] text-[#8A8A8A] mb-1.5">
+                  <label
+                    className={`block text-[11px] uppercase tracking-[0.16em] mb-1.5 ${
+                      isLight ? 'text-[#0B0B0B]/60' : 'text-white/60'
+                    }`}
+                  >
                     Memo (Optional, max 28 bytes)
                   </label>
                   <input
@@ -1089,19 +1506,27 @@ export default function VaultWalletView({
                     value={txMemo}
                     onChange={(e) => setTxMemo(e.target.value)}
                     placeholder="TH Transfer"
-                    className="w-full rounded-lg border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5 text-xs font-mono text-white focus:border-white focus:outline-none"
+                    className={`w-full rounded-lg border px-3.5 py-2.5 text-xs font-mono bg-transparent focus:outline-none ${
+                      isLight
+                        ? 'border-[#0B0B0B]/20 text-[#0B0B0B] focus:border-[#0B0B0B]'
+                        : 'border-white/[0.14] text-white focus:border-white'
+                    }`}
                   />
                 </div>
 
                 {txError && (
-                  <p className="rounded-xl border border-red-700/50 bg-red-950/30 px-3.5 py-2.5 text-xs text-red-300">
+                  <p className="rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
                     {txError}
                   </p>
                 )}
 
                 {lastTxHash && txStage === 'CONFIRMED' && (
-                  <div className="rounded-xl border border-emerald-700/50 bg-emerald-950/30 p-3.5 space-y-1.5">
-                    <p className="text-xs font-medium text-emerald-300">
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 space-y-1.5">
+                    <p
+                      className={`text-xs font-medium ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
                       Transfer confirmed on {networkDisplayName}
                     </p>
                     <a
@@ -1111,7 +1536,9 @@ export default function VaultWalletView({
                       }
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-300 underline break-all"
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-mono underline break-all ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
                     >
                       <span>{shortenStellarKey(lastTxHash)}</span>
                       <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1124,14 +1551,18 @@ export default function VaultWalletView({
                     type="button"
                     disabled={txStage === 'SIGNING_FREIGHTER' || txStage === 'SUBMITTING_STELLAR'}
                     onClick={() => setCreateTxOpen(false)}
-                    className="rounded-lg border border-[#242424] px-4 py-2 text-xs text-[#8A8A8A] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+                    className={`rounded-lg border px-4 py-2 text-xs transition-colors cursor-pointer disabled:opacity-40 ${
+                      isLight
+                        ? 'border-[#0B0B0B]/20 text-[#0B0B0B]/65 hover:text-[#0B0B0B]'
+                        : 'border-white/[0.14] text-white/60 hover:text-white'
+                    }`}
                   >
                     Close
                   </button>
                   <button
                     type="submit"
                     disabled={txStage === 'SIGNING_FREIGHTER' || txStage === 'SUBMITTING_STELLAR'}
-                    className="rounded-lg bg-white text-black px-5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+                    className="rounded-lg bg-white text-[#0B0B0B] px-5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>

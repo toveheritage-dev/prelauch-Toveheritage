@@ -1,36 +1,139 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronLeft, Eye, EyeOff } from 'lucide-react'
+import { AlertCircle, ChevronLeft, Eye, EyeOff } from 'lucide-react'
 import ladyJaneImg from '../assets/art-lady-jane-grey.jpg'
 import ToveMonogram from '../components/ToveMonogram'
 import ThemeToggleSwitch from '../components/ThemeToggleSwitch'
 import { useAuth } from '../context/useAuth'
+import { ApiError } from '../services/api'
+import { authApi } from '../services/heritageApi'
+import type { ApiUser } from '../types/api'
 
 interface AuthPageProps {
   mode?: 'login' | 'signup'
 }
 
+const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/
+
 export default function AuthPage({ mode = 'login' }: AuthPageProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login, register } = useAuth()
+  const { login, register, verifyEmail } = useAuth()
   const isSignup = mode === 'signup'
 
   const [form, setForm] = useState({
-    firstName: '',
-    lastName: '',
+    username: '',
     email: '',
     password: '',
     confirmPassword: '',
-    country: '',
   })
+  const [usernameCheckResult, setUsernameCheckResult] = useState<{
+    checkedValue: string
+    available: boolean
+  } | null>(null)
+  const [usernameError, setUsernameError] = useState<string | null>(null)
+  const usernameSeqRef = useRef(0)
+
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [forgotOpen, setForgotOpen] = useState(false)
 
+  // Step 2: Email OTP Verification State (Registration or unverified Login)
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null)
+  const [otpCode, setOtpCode] = useState('')
+  const [otpBusy, setOtpBusy] = useState(false)
+  const [otpError, setOtpError] = useState<string | null>(null)
+  const [resendCooldown, setResendCooldown] = useState(0)
+
+  const cleanUsername = form.username.trim().replace(/^@+/, '').toLowerCase()
+
+  const usernameStatus: 'idle' | 'checking' | 'available' | 'taken' =
+    !isSignup ||
+    Boolean(verificationEmail) ||
+    !cleanUsername ||
+    !USERNAME_PATTERN.test(cleanUsername)
+      ? 'idle'
+      : usernameCheckResult?.checkedValue === cleanUsername
+        ? usernameCheckResult.available
+          ? 'available'
+          : 'taken'
+        : 'checking'
+
+  // Debounced live username uniqueness check on Signup
+  useEffect(() => {
+    if (!isSignup || verificationEmail) return
+    if (!cleanUsername || !USERNAME_PATTERN.test(cleanUsername)) {
+      usernameSeqRef.current += 1
+      return
+    }
+
+    const seq = ++usernameSeqRef.current
+
+    const timer = window.setTimeout(() => {
+      void authApi
+        .checkUsername(cleanUsername)
+        .then((res) => {
+          if (seq !== usernameSeqRef.current) return
+          setUsernameCheckResult({
+            checkedValue: cleanUsername,
+            available: res.available,
+          })
+        })
+        .catch(() => {
+          if (seq !== usernameSeqRef.current) return
+          setUsernameCheckResult({
+            checkedValue: cleanUsername,
+            available: true,
+          })
+        })
+    }, 400)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [cleanUsername, isSignup, verificationEmail])
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [resendCooldown])
+
+  const navigateAfterAuth = (authenticatedUser: ApiUser) => {
+    const fromPath = (location.state as { from?: { pathname?: string } } | null)?.from
+      ?.pathname
+
+    const isSafeRedirect =
+      Boolean(fromPath) &&
+      fromPath !== '/login' &&
+      fromPath !== '/signup' &&
+      !fromPath!.startsWith('/onboarding') &&
+      fromPath !== '/kyc' &&
+      !fromPath!.startsWith('/backoffice')
+
+    if (authenticatedUser.role === 'BACKOFFICE') {
+      navigate(
+        fromPath && fromPath.startsWith('/quotations/') ? fromPath : '/backoffice',
+        { replace: true }
+      )
+    } else if (isSafeRedirect && fromPath) {
+      navigate(fromPath, { replace: true })
+    } else {
+      navigate('/myvault/galleries', { replace: true })
+    }
+  }
+
   const handleBack = () => {
+    if (verificationEmail) {
+      setVerificationEmail(null)
+      setOtpCode('')
+      setOtpError(null)
+      return
+    }
     const historyState =
       typeof window !== 'undefined'
         ? (window.history.state as { idx?: number } | null)
@@ -50,54 +153,112 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setErrorMsg(null)
+    setUsernameError(null)
 
-    if (isSignup && form.password !== form.confirmPassword) {
-      setErrorMsg('Password and Confirm Password do not match')
-      return
+    if (isSignup) {
+      if (!USERNAME_PATTERN.test(cleanUsername)) {
+        setUsernameError(
+          'Use 3–30 characters (letters, numbers, dots, underscores, or hyphens, no spaces).'
+        )
+        return
+      }
+      if (usernameStatus === 'taken') {
+        setUsernameError('This username is already taken.')
+        return
+      }
+      if (form.password !== form.confirmPassword) {
+        setErrorMsg('Password and Confirm Password do not match')
+        return
+      }
     }
 
     setSubmitting(true)
     try {
       if (isSignup) {
-        const fullName = `${form.firstName} ${form.lastName}`.trim()
-        await register({
-          email: form.email,
+        const res = await register({
+          username: cleanUsername,
+          email: form.email.trim().toLowerCase(),
           password: form.password,
-          fullName,
-          country: form.country.trim() || undefined,
         })
-        navigate('/onboarding/kyc')
+        if (res.requiresVerification && res.email) {
+          setVerificationEmail(res.email)
+          setOtpCode('')
+          setOtpError(null)
+          setResendCooldown(60)
+          return
+        }
+        if (res.user) {
+          navigateAfterAuth(res.user)
+        }
         return
       }
 
-      const authenticatedUser = await login(form.email, form.password)
-      const fromPath = (location.state as { from?: { pathname?: string } } | null)?.from
-        ?.pathname
-
-      const isSafeRedirect =
-        Boolean(fromPath) &&
-        fromPath !== '/login' &&
-        fromPath !== '/signup' &&
-        !fromPath!.startsWith('/onboarding') &&
-        fromPath !== '/kyc' &&
-        !fromPath!.startsWith('/backoffice')
-
-      if (authenticatedUser.role === 'BACKOFFICE') {
-        navigate(
-          fromPath && fromPath.startsWith('/quotations/') ? fromPath : '/backoffice',
-          { replace: true }
-        )
-      } else if (authenticatedUser.kycStatus !== 'VERIFIED') {
-        navigate('/onboarding/kyc', { replace: true })
-      } else if (isSafeRedirect && fromPath) {
-        navigate(fromPath, { replace: true })
-      } else {
-        navigate('/myvault/galleries', { replace: true })
+      const authRes = await login(form.email.trim().toLowerCase(), form.password)
+      if (authRes.requiresVerification && authRes.email) {
+        setVerificationEmail(authRes.email)
+        setOtpCode('')
+        setOtpError(null)
+        setResendCooldown(60)
+        return
+      }
+      if (authRes.user) {
+        navigateAfterAuth(authRes.user)
       }
     } catch (err) {
+      if (
+        isSignup &&
+        err instanceof ApiError &&
+        (err.status === 409 || err.code === 'USERNAME_IN_USE') &&
+        err.message.toLowerCase().includes('username')
+      ) {
+        setUsernameCheckResult({
+          checkedValue: cleanUsername,
+          available: false,
+        })
+        setUsernameError('This username is already taken.')
+        return
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Authentication failed')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleVerifyOtpSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!verificationEmail || otpBusy) return
+    setOtpError(null)
+
+    const cleanedCode = otpCode.replace(/\D/g, '').slice(0, 6)
+    if (cleanedCode.length !== 6) {
+      setOtpError('Enter the 6-digit verification code sent to your email.')
+      return
+    }
+
+    setOtpBusy(true)
+    try {
+      const verifiedUser = await verifyEmail(verificationEmail, cleanedCode)
+      navigateAfterAuth(verifiedUser)
+    } catch (err) {
+      setOtpError(
+        err instanceof Error ? err.message : 'Invalid or expired verification code.'
+      )
+    } finally {
+      setOtpBusy(false)
+    }
+  }
+
+  const handleResendCode = async () => {
+    if (!verificationEmail || otpBusy || resendCooldown > 0) return
+    setOtpError(null)
+    setOtpBusy(true)
+    try {
+      const res = await authApi.resendVerificationCode({ email: verificationEmail })
+      setResendCooldown(res.cooldownSeconds || 60)
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Unable to resend code.')
+    } finally {
+      setOtpBusy(false)
     }
   }
 
@@ -143,226 +304,312 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
         </div>
       </div>
 
-      {/* Right: Auth Form */}
+      {/* Right: Auth Form OR Email OTP Verification Step */}
       <div className="relative flex flex-col justify-center items-center px-6 sm:px-12 pt-20 pb-12 lg:py-12 bg-[#0B0B0B]">
         <div className="w-full max-w-[400px]">
           <div className="lg:hidden flex justify-center mb-6">
             <ToveMonogram className="w-9 h-11 text-white/80" color="currentColor" />
           </div>
-          <div className="text-center mb-8">
-            <h1 className="text-2xl sm:text-[28px] font-light tracking-wide text-white">
-              {isSignup ? 'Create Account' : 'Login Account'}
-            </h1>
-            <p className="text-xs sm:text-[13px] font-light text-[#737373] mt-1.5">
-              {isSignup
-                ? 'Register to complete your profile & KYC verification.'
-                : 'Login to access your Tove Heritage workspace.'}
-            </p>
-          </div>
 
-          {errorMsg && (
-            <div className="mb-5 border border-red-800/70 bg-red-950/40 px-4 py-3 text-xs text-red-300">
-              {errorMsg}
-            </div>
-          )}
+          {verificationEmail ? (
+            <div className="border border-white/[0.12] rounded-2xl p-6 sm:p-7 bg-[#0B0B0B] space-y-6">
+              <div className="text-center space-y-2">
+                <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#737373]">
+                  EMAIL VERIFICATION
+                </p>
+                <h1 className="text-2xl font-light tracking-wide text-white">
+                  Verify Your Email
+                </h1>
+                <p className="text-xs font-light text-[#8A8A8A] leading-relaxed">
+                  Enter the 6-digit verification code sent to{' '}
+                  <span className="font-mono text-white break-all">{verificationEmail}</span>
+                </p>
+              </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {isSignup && (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                      FIRST NAME
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      autoComplete="given-name"
-                      placeholder="First"
-                      value={form.firstName}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, firstName: e.target.value }))
-                      }
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                      LAST NAME
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      autoComplete="family-name"
-                      placeholder="Last"
-                      value={form.lastName}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, lastName: e.target.value }))
-                      }
-                      className={inputBaseClass}
-                    />
-                  </div>
+              {otpError && (
+                <div
+                  role="alert"
+                  className="inline-flex w-full items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-400"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{otpError}</span>
                 </div>
+              )}
+
+              <form onSubmit={(e) => void handleVerifyOtpSubmit(e)} className="space-y-5">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="signup-otp-input"
+                    className="block text-[10px] uppercase tracking-[0.14em] text-[#888888] text-center"
+                  >
+                    6-DIGIT CODE
+                  </label>
+                  <input
+                    id="signup-otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    value={otpCode}
+                    onChange={(e) => {
+                      setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      if (otpError) setOtpError(null)
+                    }}
+                    placeholder="000000"
+                    className="w-full bg-[#121212] border border-[#242424] rounded-lg px-4 py-3.5 text-center font-mono text-lg tracking-[0.4em] text-white caret-white placeholder-[#555555] focus:outline-none focus:border-white transition-colors"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={otpBusy || otpCode.length !== 6}
+                  className="w-full bg-white text-black rounded-lg py-3 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {otpBusy ? 'Verifying...' : 'Verify & Continue'}
+                </button>
+              </form>
+
+              <div className="flex items-center justify-between text-xs text-[#8A8A8A] pt-1">
+                <button
+                  type="button"
+                  disabled={otpBusy}
+                  onClick={() => {
+                    setVerificationEmail(null)
+                    setOtpCode('')
+                    setOtpError(null)
+                  }}
+                  className="hover:text-white underline underline-offset-4 cursor-pointer disabled:opacity-40"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={otpBusy || resendCooldown > 0}
+                  onClick={() => void handleResendCode()}
+                  className="hover:text-white underline underline-offset-4 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Code'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="text-center mb-8">
+                <h1 className="text-2xl sm:text-[28px] font-light tracking-wide text-white">
+                  {isSignup ? 'Create Account' : 'Login Account'}
+                </h1>
+                <p className="text-xs sm:text-[13px] font-light text-[#737373] mt-1.5">
+                  {isSignup
+                    ? 'Create your Collector account to verify your email and enter MY VAULT.'
+                    : 'Login to access your Tove Heritage workspace.'}
+                </p>
+              </div>
+
+              {errorMsg && (
+                <div className="mb-5 border border-red-800/70 bg-red-950/40 px-4 py-3 text-xs text-red-300">
+                  {errorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {isSignup && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="signup-username-input"
+                      className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]"
+                    >
+                      USERNAME
+                    </label>
+                    <input
+                      id="signup-username-input"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      placeholder="collector_handle"
+                      value={form.username}
+                      onChange={(e) => {
+                        const next = e.target.value.replace(/^@+/, '').toLowerCase()
+                        setForm((f) => ({ ...f, username: next }))
+                        if (usernameError) setUsernameError(null)
+                        if (errorMsg) setErrorMsg(null)
+                      }}
+                      className={inputBaseClass}
+                    />
+                    {usernameError ? (
+                      <p
+                        role="alert"
+                        className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] text-red-400/90"
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{usernameError}</span>
+                      </p>
+                    ) : usernameStatus === 'taken' ? (
+                      <p
+                        role="alert"
+                        className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] text-red-400/90"
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>This username is already taken.</span>
+                      </p>
+                    ) : usernameStatus === 'available' ? (
+                      <p className="mt-2 text-[11px] text-emerald-400/80">
+                        Username available
+                      </p>
+                    ) : usernameStatus === 'checking' ? (
+                      <p className="mt-2 text-[11px] text-[#737373]">
+                        Checking availability...
+                      </p>
+                    ) : null}
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                    COUNTRY
+                    EMAIL
                   </label>
                   <input
-                    type="text"
-                    autoComplete="country-name"
-                    placeholder="Switzerland"
-                    value={form.country}
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="collector@toveheritage.org"
+                    value={form.email}
                     onChange={(e) =>
-                      setForm((f) => ({ ...f, country: e.target.value }))
+                      setForm((f) => ({ ...f, email: e.target.value }))
                     }
                     className={inputBaseClass}
                   />
                 </div>
 
-                <p className="text-[11px] font-light text-[#737373] border border-[#242424] bg-[#121212] px-3.5 py-2.5">
-                  Collector Registration · Independent artists are curated and onboarded directly via Tove Heritage Backoffice.
-                </p>
-              </>
-            )}
-
-            <div className="space-y-1.5">
-              <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                EMAIL
-              </label>
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="collector@toveheritage.org"
-                value={form.email}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, email: e.target.value }))
-                }
-                className={inputBaseClass}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                  PASSWORD
-                </label>
-                {!isSignup && (
-                  <button
-                    type="button"
-                    onClick={() => setForgotOpen((v) => !v)}
-                    className="text-[11px] text-[#888888] hover:text-white underline underline-offset-4 cursor-pointer"
-                  >
-                    Forgot Password?
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  autoComplete={isSignup ? 'new-password' : 'current-password'}
-                  placeholder="Min. 8 characters"
-                  value={form.password}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, password: e.target.value }))
-                  }
-                  className={`${inputBaseClass} pr-11`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
-                >
-                  {showPassword ? (
-                    <EyeOff className="w-4 h-4 stroke-[1.75]" />
-                  ) : (
-                    <Eye className="w-4 h-4 stroke-[1.75]" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {!isSignup && forgotOpen && (
-              <div className="border border-[#242424] bg-[#121212] p-3.5 text-[11px] text-[#A3A3A3] leading-relaxed space-y-1.5">
-                <p className="text-white font-medium uppercase tracking-[0.12em] text-[10px]">
-                  SELF-SERVICE PASSWORD POLICY
-                </p>
-                <p>
-                  To protect Collector accounts, Backoffice administrators cannot reset your
-                  password. Once logged in, change your password anytime via{' '}
-                  <span className="text-white">My Vault → Profile → Reset / Change Password</span>.
-                  If completely locked out, contact{' '}
-                  <span className="font-mono text-white">concierge@toveheritage.org</span> for
-                  identity verification.
-                </p>
-              </div>
-            )}
-
-            {isSignup && (
-              <div className="space-y-1.5">
-                <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
-                  CONFIRM PASSWORD
-                </label>
-                <div className="relative">
-                  <input
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="new-password"
-                    placeholder="Confirm Password"
-                    value={form.confirmPassword}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, confirmPassword: e.target.value }))
-                    }
-                    className={`${inputBaseClass} pr-11`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword((v) => !v)}
-                    aria-label={
-                      showConfirmPassword
-                        ? 'Hide confirm password'
-                        : 'Show confirm password'
-                    }
-                    aria-pressed={showConfirmPassword}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
-                  >
-                    {showConfirmPassword ? (
-                      <EyeOff className="w-4 h-4 stroke-[1.75]" />
-                    ) : (
-                      <Eye className="w-4 h-4 stroke-[1.75]" />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
+                      PASSWORD
+                    </label>
+                    {!isSignup && (
+                      <button
+                        type="button"
+                        onClick={() => setForgotOpen((v) => !v)}
+                        className="text-[11px] text-[#888888] hover:text-white underline underline-offset-4 cursor-pointer"
+                      >
+                        Forgot Password?
+                      </button>
                     )}
-                  </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      autoComplete={isSignup ? 'new-password' : 'current-password'}
+                      placeholder="Min. 8 characters"
+                      value={form.password}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, password: e.target.value }))
+                      }
+                      className={`${inputBaseClass} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4 stroke-[1.75]" />
+                      ) : (
+                        <Eye className="w-4 h-4 stroke-[1.75]" />
+                      )}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full bg-white text-black rounded-lg py-3 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors mt-2 cursor-pointer disabled:opacity-50"
-            >
-              {submitting
-                ? 'Authenticating...'
-                : isSignup
-                  ? 'Register & Continue to KYC'
-                  : 'Login'}
-            </button>
-          </form>
+                {!isSignup && forgotOpen && (
+                  <div className="border border-[#242424] bg-[#121212] p-3.5 text-[11px] text-[#A3A3A3] leading-relaxed space-y-1.5">
+                    <p className="text-white font-medium uppercase tracking-[0.12em] text-[10px]">
+                      SELF-SERVICE PASSWORD POLICY
+                    </p>
+                    <p>
+                      To protect Collector accounts, Backoffice administrators cannot reset your
+                      password. Once logged in, change your password anytime via{' '}
+                      <span className="text-white">My Vault → My Account → Change password</span>.
+                      If completely locked out, contact{' '}
+                      <span className="font-mono text-white">concierge@toveheritage.org</span> for
+                      identity verification.
+                    </p>
+                  </div>
+                )}
 
-          <p className="text-center text-xs text-[#737373] mt-6">
-            {isSignup ? 'Already have an account? ' : "Don't have an account? "}
-            <Link
-              to={isSignup ? '/login' : '/signup'}
-              className="text-white hover:underline underline-offset-4"
-            >
-              {isSignup ? 'Login' : 'Sign up'}
-            </Link>
-          </p>
+                {isSignup && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] uppercase tracking-[0.12em] text-[#888888]">
+                      CONFIRM PASSWORD
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        placeholder="Confirm Password"
+                        value={form.confirmPassword}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, confirmPassword: e.target.value }))
+                        }
+                        className={`${inputBaseClass} pr-11`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        aria-label={
+                          showConfirmPassword
+                            ? 'Hide confirm password'
+                            : 'Show confirm password'
+                        }
+                        aria-pressed={showConfirmPassword}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#A3A3A3] hover:text-white transition-colors cursor-pointer"
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="w-4 h-4 stroke-[1.75]" />
+                        ) : (
+                          <Eye className="w-4 h-4 stroke-[1.75]" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    submitting ||
+                    (isSignup &&
+                      (usernameStatus === 'checking' || usernameStatus === 'taken'))
+                  }
+                  className="w-full bg-white text-black rounded-lg py-3 text-xs sm:text-sm font-medium hover:bg-[#E5E5E5] transition-colors mt-2 cursor-pointer disabled:opacity-50"
+                >
+                  {submitting
+                    ? isSignup
+                      ? 'Sending Verification Code...'
+                      : 'Authenticating...'
+                    : isSignup
+                      ? 'Register & Verify Email'
+                      : 'Login'}
+                </button>
+              </form>
+
+              <p className="text-center text-xs text-[#737373] mt-6">
+                {isSignup ? 'Already have an account? ' : "Don't have an account? "}
+                <Link
+                  to={isSignup ? '/login' : '/signup'}
+                  className="text-white hover:underline underline-offset-4"
+                >
+                  {isSignup ? 'Login' : 'Sign up'}
+                </Link>
+              </p>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -123,10 +123,7 @@ function AppShell() {
           <Route
             path="/myvault/account"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="profile" />
               </ProtectedRoute>
             }
@@ -134,10 +131,7 @@ function AppShell() {
           <Route
             path="/myvault/profile"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="profile" />
               </ProtectedRoute>
             }
@@ -145,10 +139,7 @@ function AppShell() {
           <Route
             path="/myvault/galleries"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="galleries" />
               </ProtectedRoute>
             }
@@ -156,10 +147,7 @@ function AppShell() {
           <Route
             path="/myvault/wallet"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="wallet" />
               </ProtectedRoute>
             }
@@ -167,10 +155,7 @@ function AppShell() {
           <Route
             path="/myvault/entitlement"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="entitlement" />
               </ProtectedRoute>
             }
@@ -178,10 +163,7 @@ function AppShell() {
           <Route
             path="/myvault/quotation"
             element={
-              <ProtectedRoute
-                allowedRoles={['COLLECTOR']}
-                requireApprovedKyc
-              >
+              <ProtectedRoute allowedRoles={['COLLECTOR']}>
                 <DashboardPage defaultTab="quotation" />
               </ProtectedRoute>
             }

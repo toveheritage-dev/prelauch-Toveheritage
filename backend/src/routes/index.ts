@@ -7,10 +7,18 @@ import quotationRoutes from './quotation.routes'
 import portfolioRoutes from './portfolio.routes'
 import collectorRoutes from './collector.routes'
 import profileRoutes from './profile.routes'
+import accountRoutes from './account.routes'
 import backofficeRoutes from './backoffice.routes'
 import transactionRoutes from './transaction.routes'
 import auditRoutes from './audit.routes'
 import uploadRoutes from './upload.routes'
+import * as userController from '../controllers/user.controller'
+import {
+  authenticate,
+  requireQuotationCreatorRole,
+} from '../middlewares/auth.middleware'
+import { validate } from '../middlewares/validate.middleware'
+import { lookupCollectorQuerySchema } from '../validators/user.validator'
 import { env } from '../config/env'
 import { prisma } from '../utils/prisma'
 import {
@@ -62,7 +70,15 @@ router.use('/quotations', quotationRateLimiter, quotationRoutes)
 router.use('/portfolio', portfolioRoutes)
 router.use('/dashboard', portfolioRoutes)
 router.use('/profile', profileRoutes)
+router.use('/account', accountRoutes)
 router.use('/collector', collectorRoutes)
+router.get(
+  '/collectors/lookup',
+  authenticate,
+  requireQuotationCreatorRole,
+  validate({ query: lookupCollectorQuerySchema }),
+  userController.lookupCollector
+)
 router.use('/backoffice', backofficeRoutes)
 router.use('/transactions', transactionRateLimiter, transactionRoutes)
 router.use('/audit-logs', auditRoutes)

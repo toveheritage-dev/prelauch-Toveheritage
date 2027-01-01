@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -7,13 +7,15 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  Clock,
   Copy,
   ExternalLink,
+  Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
-  UserCheck,
   Wallet,
   X,
 } from 'lucide-react'
@@ -63,27 +65,80 @@ interface QuotationFlowModalProps {
 const DEFAULT_ADDITIONAL_TERMS =
   'Soroban smart-contract atomic settlement with instant SEP-41 Digital Certificate transfer.'
 
-function defaultFutureDateInput(days = 14): string {
-  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000)
-  return dt.toISOString().slice(0, 10)
+function toTimeInputValue(iso?: string | null): string {
+  if (!iso) return ''
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const hh = String(parsed.getHours()).padStart(2, '0')
+  const mm = String(parsed.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
 }
 
-function toDateInputValue(iso?: string | null): string {
-  if (!iso) return defaultFutureDateInput(14)
-  const parsed = new Date(iso)
-  if (Number.isNaN(parsed.getTime())) return defaultFutureDateInput(14)
-  return parsed.toISOString().slice(0, 10)
+function formatMaskedTimeInput(raw: string, prevValue: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4)
+  if (
+    prevValue.length === 3 &&
+    prevValue.endsWith(':') &&
+    raw.length === 2 &&
+    digits.length === 2
+  ) {
+    return digits.slice(0, 1)
+  }
+  if (digits.length === 0) return ''
+
+  let hh = digits.slice(0, 2)
+  if (hh.length === 1 && Number(hh) > 2) {
+    hh = `0${hh}`
+  } else if (hh.length === 2 && Number(hh) > 23) {
+    hh = '23'
+  }
+
+  const mm = digits.slice(2, 4)
+  if (mm.length === 0) {
+    return hh.length === 2 && raw.length >= prevValue.length ? `${hh}:` : hh
+  }
+
+  let validMm = mm
+  if (validMm.length === 1 && Number(validMm) > 5) {
+    validMm = `0${validMm}`
+  } else if (validMm.length === 2 && Number(validMm) > 59) {
+    validMm = '59'
+  }
+  return `${hh}:${validMm}`
+}
+
+function resolveTimeInputToFutureIso(hhmm: string): string | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  const target = new Date()
+  target.setHours(hours, minutes, 0, 0)
+  if (target.getTime() <= Date.now()) {
+    target.setDate(target.getDate() + 1)
+  }
+  return target.toISOString()
+}
+
+function isPlausibleBuyerLookupCandidate(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (/^G[A-Z2-7]{55}$/.test(trimmed)) return true
+  if (trimmed.includes('@')) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)
+  }
+  // Avoid firing premature lookups mid-paste on partial Stellar keys
+  if (/^G[A-Z2-7]{11,54}$/.test(trimmed)) return false
+  return trimmed.length >= 3 && !/\s/.test(trimmed)
 }
 
 function toBuyerSearchResult(buyer: ApiQuotation['buyer']): ApiBuyerSearchResult {
   return {
     id: buyer.id,
-    fullName: buyer.fullName,
-    username: buyer.username || buyer.email.split('@')[0],
+    username: buyer.username ?? null,
     email: buyer.email,
-    memberCode: buyer.memberCode || 'COLLECTOR',
-    country: null,
-    kycStatus: 'VERIFIED',
+    stellarAddress: buyer.stellarPublicKey ?? null,
+    matchedBy: 'email',
   }
 }
 
@@ -202,13 +257,10 @@ export default function QuotationFlowModal({
       availableArtworks[0]?.id ||
       ''
   )
+  const [artworkDropdownOpen, setArtworkDropdownOpen] = useState(false)
   const [buyerSearchQuery, setBuyerSearchQuery] = useState('')
-  const [buyerState, setBuyerState] = useState<{
-    key: string
-    rows: ApiBuyerSearchResult[]
-  }>({ key: '', rows: [] })
-  const [buyerDropdownOpen, setBuyerDropdownOpen] = useState(false)
-  const [loadingBuyers, setLoadingBuyers] = useState(false)
+  const [lookingUpBuyer, setLookingUpBuyer] = useState(false)
+  const [buyerLookupError, setBuyerLookupError] = useState<string | null>(null)
   const [selectedBuyer, setSelectedBuyer] = useState<ApiBuyerSearchResult | null>(null)
 
   const [agreedPrice, setAgreedPrice] = useState('')
@@ -216,7 +268,7 @@ export default function QuotationFlowModal({
   const [shippingFeeRecipient, setShippingFeeRecipient] =
     useState<ShippingFeeRecipient>('SELLER')
   const [currency, setCurrency] = useState<'XLM' | 'USDC'>('USDC')
-  const [expirationDate, setExpirationDate] = useState(() => defaultFutureDateInput(14))
+  const [expirationTime, setExpirationTime] = useState('')
   const [additionalTerms, setAdditionalTerms] = useState(
     DEFAULT_ADDITIONAL_TERMS
   )
@@ -241,7 +293,9 @@ export default function QuotationFlowModal({
   const [refreshingStatus, setRefreshingStatus] = useState(false)
   const [releasingSettlement, setReleasingSettlement] = useState(false)
 
-  const buyerBoxRef = useRef<HTMLDivElement | null>(null)
+  const artworkDropdownRef = useRef<HTMLDivElement | null>(null)
+  const rightPanelScrollRef = useRef<HTMLDivElement | null>(null)
+  const lookupSeqRef = useRef(0)
 
   const displayedArtwork: Partial<ApiArtwork> | null =
     activeQuotation?.artwork ||
@@ -261,6 +315,11 @@ export default function QuotationFlowModal({
     return unlockedArtworks
   }, [unlockedArtworks, editingDraft])
 
+  const selectedArtworkOption =
+    selectableArtworks.find((w) => w.id === selectedArtworkId) ||
+    selectableArtworks[0] ||
+    null
+
   const resolvedArtworkId =
     activeQuotation?.artworkId || selectedArtworkId || displayedArtwork?.id || ''
 
@@ -273,17 +332,21 @@ export default function QuotationFlowModal({
       : normalizedShippingNum
 
   const populateFormFromDraft = (draft: ApiQuotation) => {
+    lookupSeqRef.current += 1
     setEditingDraft(draft)
     setActiveQuotation(null)
     setSelectedArtworkId(draft.artworkId)
+    setArtworkDropdownOpen(false)
     setSelectedBuyer(toBuyerSearchResult(draft.buyer))
-    setBuyerSearchQuery(`${draft.buyer.fullName} (${draft.buyer.email})`)
+    setBuyerSearchQuery(draft.buyer.email)
+    setBuyerLookupError(null)
+    setLookingUpBuyer(false)
     setAgreedPrice(String(Number(draft.agreedPrice)))
     const shipVal = Number(draft.shippingFee ?? 0)
     setShippingFee(shipVal > 0 ? String(shipVal) : '')
     setShippingFeeRecipient(draft.shippingFeeRecipient ?? 'SELLER')
     setCurrency(draft.currency === 'XLM' ? 'XLM' : 'USDC')
-    setExpirationDate(toDateInputValue(draft.expirationDate))
+    setExpirationTime(toTimeInputValue(draft.expirationDate))
     setAdditionalTerms(draft.additionalTerms ?? DEFAULT_ADDITIONAL_TERMS)
     setStep(1)
   }
@@ -297,7 +360,11 @@ export default function QuotationFlowModal({
     if (!isOpen) return
 
     const timer = window.setTimeout(() => {
+      lookupSeqRef.current += 1
       setErrorMsg(null)
+      setBuyerLookupError(null)
+      setLookingUpBuyer(false)
+      setArtworkDropdownOpen(false)
       setCheckoutStep('IDLE')
       setSubmitIntent(null)
       if (initialQuotation) {
@@ -323,7 +390,7 @@ export default function QuotationFlowModal({
         setShippingFee('')
         setShippingFeeRecipient('SELLER')
         setCurrency('USDC')
-        setExpirationDate(defaultFutureDateInput(14))
+        setExpirationTime('')
         setAdditionalTerms(DEFAULT_ADDITIONAL_TERMS)
         setStep(1)
       }
@@ -340,49 +407,101 @@ export default function QuotationFlowModal({
     availableArtworks,
   ])
 
-  // Close buyer dropdown on outside click
+  // Ensure Step scroll position starts cleanly at the top when opening or switching steps
+  useEffect(() => {
+    if (!isOpen || !rightPanelScrollRef.current) return
+    rightPanelScrollRef.current.scrollTop = 0
+  }, [isOpen, step])
+
+  // Close custom artwork dropdown on outside click
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (buyerBoxRef.current && !buyerBoxRef.current.contains(e.target as Node)) {
-        setBuyerDropdownOpen(false)
+      if (
+        artworkDropdownOpen &&
+        artworkDropdownRef.current &&
+        !artworkDropdownRef.current.contains(e.target as Node)
+      ) {
+        setArtworkDropdownOpen(false)
       }
     }
     document.addEventListener('mousedown', onDocClick)
     return () => document.removeEventListener('mousedown', onDocClick)
-  }, [])
+  }, [artworkDropdownOpen])
 
-  const buyerRequestKey = `${resolvedArtworkId}:${buyerSearchQuery.trim()}`
-  const buyerResults = buyerState.key === buyerRequestKey ? buyerState.rows : []
+  const executeBuyerLookup = useCallback(
+    async (rawQuery: string, artworkIdTarget: string): Promise<ApiBuyerSearchResult | null> => {
+      const trimmed = rawQuery.trim()
+      if (!trimmed) {
+        lookupSeqRef.current += 1
+        setSelectedBuyer(null)
+        setBuyerLookupError(null)
+        setLookingUpBuyer(false)
+        return null
+      }
 
-  // Step 1 Buyer Search API (instant on artwork change/empty query, 180ms debounce when typing)
+      const seq = ++lookupSeqRef.current
+      setLookingUpBuyer(true)
+      setBuyerLookupError(null)
+      try {
+        const result = await usersApi.lookupCollector({
+          q: trimmed,
+          artworkId: artworkIdTarget || undefined,
+        })
+        if (seq !== lookupSeqRef.current) return null
+        setSelectedBuyer(result)
+        setBuyerLookupError(null)
+        return result
+      } catch (err) {
+        if (seq !== lookupSeqRef.current) return null
+        setSelectedBuyer(null)
+        setBuyerLookupError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Collector account not found for this username, email, or Stellar address'
+        )
+        return null
+      } finally {
+        if (seq === lookupSeqRef.current) {
+          setLookingUpBuyer(false)
+        }
+      }
+    },
+    []
+  )
+
+  // Exact-match Buyer lookup on debounced valid input (username, email, or Stellar address only)
   useEffect(() => {
     if (!isOpen || step !== 1 || activeQuotation || !canCreateQuotation) return
-    let active = true
     const trimmed = buyerSearchQuery.trim()
-    const delayMs = trimmed.length === 0 ? 0 : 180
-    const timer = window.setTimeout(() => {
-      setLoadingBuyers(true)
-      void usersApi
-        .searchBuyers({
-          q: trimmed || undefined,
-          artworkId: resolvedArtworkId || undefined,
-          limit: 12,
-        })
-        .then((rows) => {
-          if (active) setBuyerState({ key: buyerRequestKey, rows })
-        })
-        .catch(() => {
-          if (active) setBuyerState({ key: buyerRequestKey, rows: [] })
-        })
-        .finally(() => {
-          if (active) setLoadingBuyers(false)
-        })
-    }, delayMs)
-    return () => {
-      active = false
-      window.clearTimeout(timer)
+    if (!trimmed) return
+
+    if (
+      selectedBuyer &&
+      ((selectedBuyer.username &&
+        trimmed.toLowerCase() === selectedBuyer.username.toLowerCase()) ||
+        trimmed.toLowerCase() === selectedBuyer.email.toLowerCase() ||
+        (selectedBuyer.stellarAddress && trimmed === selectedBuyer.stellarAddress))
+    ) {
+      return
     }
-  }, [isOpen, step, activeQuotation, buyerSearchQuery, resolvedArtworkId, canCreateQuotation, buyerRequestKey])
+
+    if (!isPlausibleBuyerLookupCandidate(trimmed)) return
+
+    const timer = window.setTimeout(() => {
+      void executeBuyerLookup(trimmed, resolvedArtworkId)
+    }, 400)
+
+    return () => window.clearTimeout(timer)
+  }, [
+    isOpen,
+    step,
+    activeQuotation,
+    buyerSearchQuery,
+    resolvedArtworkId,
+    canCreateQuotation,
+    selectedBuyer,
+    executeBuyerLookup,
+  ])
 
   // Stellar pre-checks on Step 3
   const issuerPublicKey = stellarConfig.thWalletPublicKey
@@ -461,13 +580,19 @@ export default function QuotationFlowModal({
   useEffect(() => {
     if (!isOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isBusy) {
-        onClose()
+      if (e.key === 'Escape') {
+        if (artworkDropdownOpen) {
+          setArtworkDropdownOpen(false)
+          return
+        }
+        if (!isBusy) {
+          onClose()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOpen, isBusy, onClose])
+  }, [isOpen, isBusy, artworkDropdownOpen, onClose])
 
   const handleBackStep = () => {
     if (isBusy) return
@@ -487,12 +612,18 @@ export default function QuotationFlowModal({
       setErrorMsg('Please select an artwork for the Quotation first.')
       return
     }
-    const targetEmail =
-      selectedBuyer?.email || (buyerSearchQuery.includes('@') ? buyerSearchQuery.trim() : '')
-    if (!selectedBuyer && !targetEmail) {
-      setErrorMsg('Please select a Collector Buyer from the search field first.')
+
+    let resolvedBuyer = selectedBuyer
+    if (!resolvedBuyer && buyerSearchQuery.trim()) {
+      resolvedBuyer = await executeBuyerLookup(buyerSearchQuery, resolvedArtworkId)
+    }
+    if (!resolvedBuyer) {
+      setErrorMsg(
+        'Enter an exact Collector username, email, or Stellar address for the Buyer.'
+      )
       return
     }
+
     const numPrice = Number(agreedPrice)
     if (!Number.isFinite(numPrice) || numPrice <= 0) {
       setErrorMsg('Please enter a valid Agreed Price.')
@@ -505,15 +636,14 @@ export default function QuotationFlowModal({
       setErrorMsg('Shipping Costs must be a valid number >= 0.')
       return
     }
-    if (!expirationDate) {
-      setErrorMsg('Please choose a quotation expiration date.')
+    const expirationIso = resolveTimeInputToFutureIso(expirationTime)
+    if (!expirationIso) {
+      setErrorMsg('Please enter a valid 24-hour expiration time (HH:mm).')
       return
     }
-    const expirationIso = new Date(`${expirationDate}T23:59:59Z`).toISOString()
-    if (new Date(expirationIso) <= new Date()) {
-      setErrorMsg('Expiration date must be in the future.')
-      return
-    }
+
+    const cleanTime = expirationTime.trim()
+    const tzOffsetMinutes = new Date().getTimezoneOffset()
 
     setSubmitIntent(targetStatus === 'DRAFT' ? 'DRAFT' : 'SEND')
     setErrorMsg(null)
@@ -522,13 +652,15 @@ export default function QuotationFlowModal({
         const updated = await quotationsApi.manage(editingDraft.id, {
           action: targetStatus === 'DRAFT' ? 'UPDATE_DRAFT' : 'SEND',
           artworkId: resolvedArtworkId,
-          buyerId: selectedBuyer?.id,
-          buyerEmail: selectedBuyer ? undefined : targetEmail,
+          buyerId: resolvedBuyer.id,
           agreedPrice: numPrice,
           shippingFee: effectiveShippingFee,
           shippingFeeRecipient,
           currency,
           expirationDate: expirationIso,
+          expiresAt: expirationIso,
+          expiresTime: cleanTime,
+          tzOffsetMinutes,
           additionalTerms: additionalTerms.trim() || undefined,
         })
         await onQuotationUpdated?.(updated)
@@ -545,8 +677,7 @@ export default function QuotationFlowModal({
 
       const created = await quotationsApi.create({
         artworkId: resolvedArtworkId,
-        buyerId: selectedBuyer?.id,
-        buyerEmail: selectedBuyer ? undefined : targetEmail,
+        buyerId: resolvedBuyer.id,
         agreedPrice: numPrice,
         shippingFee: effectiveShippingFee,
         shippingFeeRecipient,
@@ -556,6 +687,9 @@ export default function QuotationFlowModal({
         gallerySplitPct: 0,
         settlementMode: 'IMMEDIATE',
         expirationDate: expirationIso,
+        expiresAt: expirationIso,
+        expiresTime: cleanTime,
+        tzOffsetMinutes,
         additionalTerms: additionalTerms.trim() || undefined,
         status: targetStatus,
         sendImmediately: targetStatus === 'SENT',
@@ -1018,9 +1152,10 @@ export default function QuotationFlowModal({
               </div>
 
               <div
+                ref={rightPanelScrollRef}
                 data-lenis-prevent
                 className={`lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain ${
-                  step === 3 ? 'px-5 sm:px-6' : 'px-5 sm:px-8'
+                  step === 3 ? 'px-5 sm:px-6' : 'px-5 sm:px-8 pt-5 sm:pt-6'
                 } pb-6 sm:pb-8`}
               >
                 {errorMsg && step !== 1 && (
@@ -1032,13 +1167,13 @@ export default function QuotationFlowModal({
 
               {/* ==================== STEP 1: PURCHASE AGREEMENT ==================== */}
               {step === 1 && !activeQuotation && !canCreateQuotation && (
-                <div className="mt-6 border border-[#78350F] bg-[#1A1005] rounded-xl p-6 text-xs text-[#F59E0B] leading-relaxed">
+                <div className="border border-[#78350F] bg-[#1A1005] rounded-xl p-6 text-xs text-[#F59E0B] leading-relaxed">
                   Only verified Collectors who own the artwork or Backoffice admins can create quotations.
                 </div>
               )}
 
               {step === 1 && (activeQuotation || canCreateQuotation || editingDraft) && (
-                <div className="mt-6 space-y-6">
+                <div className="space-y-5">
                   <div>
                     <p className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
                       {editingDraft
@@ -1053,116 +1188,299 @@ export default function QuotationFlowModal({
                     </p>
                   </div>
 
-                  {/* Artwork Selector (if multiple owned works available and not locked to initial) */}
+                  {/* Custom Monochrome Artwork Listing Dropdown */}
                   {selectableArtworks.length > 0 && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5" ref={artworkDropdownRef}>
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
                         Artwork Listing
                       </label>
-                      <select
-                        value={selectedArtworkId}
-                        onChange={(e) => {
-                          setSelectedArtworkId(e.target.value)
-                          setSelectedBuyer(null)
-                          setBuyerSearchQuery('')
-                          if (errorMsg) setErrorMsg(null)
-                        }}
-                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-white"
-                      >
-                        {selectableArtworks.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.title} · {w.artist?.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <button
+                          type="button"
+                          aria-haspopup="listbox"
+                          aria-expanded={artworkDropdownOpen}
+                          data-open={artworkDropdownOpen ? 'true' : 'false'}
+                          onClick={() => setArtworkDropdownOpen((prev) => !prev)}
+                          className={`w-full min-h-[44px] px-4 py-2.5 rounded-[10px] border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus:outline-none ${
+                            theme === 'light'
+                              ? 'bg-[#F8F8F6] border-[#0B0B0B]/15 hover:border-[#0B0B0B]/35 data-[open=true]:border-[#0B0B0B]/50'
+                              : 'bg-[#0B0B0B] border-white/[0.12] hover:border-white/30 data-[open=true]:border-white/40'
+                          }`}
+                        >
+                          {selectedArtworkOption ? (
+                            <span
+                              className={`truncate text-[13.5px] font-medium ${
+                                theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                              }`}
+                            >
+                              {selectedArtworkOption.title}{' '}
+                              <span
+                                className={`font-normal ${
+                                  theme === 'light' ? 'text-[#0B0B0B]/55' : 'text-white/50'
+                                }`}
+                              >
+                                · {selectedArtworkOption.artist?.name || 'Tove Heritage Artist'}
+                              </span>
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[13.5px] ${
+                                theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                              }`}
+                            >
+                              Select an artwork
+                            </span>
+                          )}
+                          <ChevronDown
+                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                              theme === 'light' ? 'text-[#0B0B0B]/55' : 'text-white/55'
+                            } ${artworkDropdownOpen ? 'rotate-180' : ''}`}
+                          />
+                        </button>
+
+                        {artworkDropdownOpen && (
+                          <div
+                            role="listbox"
+                            aria-label="Artwork Listing Options"
+                            data-lenis-prevent
+                            className={`absolute left-0 right-0 mt-2 rounded-[12px] border py-1.5 z-50 max-h-[240px] overflow-y-auto overscroll-contain ${
+                              theme === 'light'
+                                ? 'bg-[#F8F8F6] border-[#0B0B0B]/15 shadow-xl'
+                                : 'bg-[#0B0B0B] border-white/[0.14] shadow-[0_16px_40px_rgba(0,0,0,0.65)]'
+                            }`}
+                          >
+                            {selectableArtworks.map((w) => {
+                              const isSelected = w.id === selectedArtworkOption?.id
+                              return (
+                                <button
+                                  key={w.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  onClick={() => {
+                                    setSelectedArtworkId(w.id)
+                                    setArtworkDropdownOpen(false)
+                                    if (buyerSearchQuery.trim()) {
+                                      void executeBuyerLookup(buyerSearchQuery, w.id)
+                                    }
+                                    if (errorMsg) setErrorMsg(null)
+                                  }}
+                                  className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-all duration-150 cursor-pointer ${
+                                    isSelected
+                                      ? theme === 'light'
+                                        ? 'bg-[#0B0B0B]/[0.08] shadow-[inset_2px_0_0_0_#0b0b0b]'
+                                        : 'bg-white/[0.08] shadow-[inset_2px_0_0_0_#ffffff]'
+                                      : theme === 'light'
+                                        ? 'hover:bg-[#0B0B0B]/[0.05]'
+                                        : 'hover:bg-white/[0.06]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    {w.imageUrl && (
+                                      <img
+                                        src={resolveMediaUrl(w.imageUrl)}
+                                        alt={w.title}
+                                        className={`w-8 h-8 rounded-[4px] object-cover border shrink-0 ${
+                                          theme === 'light'
+                                            ? 'border-[#0B0B0B]/10'
+                                            : 'border-white/[0.10]'
+                                        }`}
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p
+                                        className={`text-[13px] font-medium truncate ${
+                                          theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                                        }`}
+                                      >
+                                        {w.title}
+                                      </p>
+                                      <p
+                                        className={`text-[11.5px] truncate ${
+                                          theme === 'light'
+                                            ? 'text-[#0B0B0B]/50'
+                                            : 'text-white/45'
+                                        }`}
+                                      >
+                                        {w.artist?.name || 'Tove Heritage Artist'}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <Check
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                                      }`}
+                                    />
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {/* Select Buyer Searchable Combobox */}
-                  <div className="space-y-1.5" ref={buyerBoxRef}>
-                    <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                  {/* Select Buyer Exact-Match Input (Username, Email, or Stellar Address ONLY) */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="quotation-select-buyer-input"
+                      className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]"
+                    >
                       Select Buyer
                     </label>
                     <div className="relative">
-                      <Search className="w-4 h-4 text-[#666666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Search
+                        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                          theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-[#666666]'
+                        }`}
+                      />
                       <input
+                        id="quotation-select-buyer-input"
                         type="text"
+                        autoComplete="off"
                         value={buyerSearchQuery}
-                        onFocus={() => setBuyerDropdownOpen(true)}
                         onChange={(e) => {
-                          setBuyerSearchQuery(e.target.value)
+                          const nextVal = e.target.value
+                          lookupSeqRef.current += 1
+                          setBuyerSearchQuery(nextVal)
                           setSelectedBuyer(null)
-                          setBuyerDropdownOpen(true)
+                          setBuyerLookupError(null)
                           if (errorMsg) setErrorMsg(null)
                         }}
-                        placeholder="Search Buyer by name, username, or email"
-                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg pl-10 pr-28 py-3 text-xs text-white focus:outline-none focus:border-white"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void executeBuyerLookup(buyerSearchQuery, resolvedArtworkId)
+                          }
+                        }}
+                        onBlur={() => {
+                          const trimmed = buyerSearchQuery.trim()
+                          if (trimmed && !selectedBuyer && !lookingUpBuyer) {
+                            void executeBuyerLookup(trimmed, resolvedArtworkId)
+                          }
+                        }}
+                        placeholder="Enter buyer username, email, or Stellar address"
+                        className={`w-full min-h-[44px] rounded-[10px] border pl-10 pr-10 py-2.5 text-xs transition-colors focus:outline-none ${
+                          theme === 'light'
+                            ? 'bg-[#F8F8F6] border-[#0B0B0B]/15 text-[#0B0B0B] placeholder:text-[#0B0B0B]/40 focus:border-[#0B0B0B]'
+                            : 'bg-[#0B0B0B] border-white/[0.12] text-white placeholder:text-white/35 focus:border-white/40'
+                        }`}
                       />
-                      {selectedBuyer && (
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-[10px] text-[#10B981]">
-                          <UserCheck className="w-3 h-3" />
-                          <span>{selectedBuyer.memberCode}</span>
-                        </span>
-                      )}
-
-                      {buyerDropdownOpen && (
-                        <div className="absolute left-0 right-0 mt-1.5 bg-[#0E0E0E] border border-[#262626] rounded-xl shadow-2xl z-30 max-h-56 overflow-y-auto divide-y divide-[#1A1A1A]">
-                          {(loadingBuyers || buyerState.key !== buyerRequestKey) &&
-                          buyerResults.length === 0 ? (
-                            <p className="px-4 py-3 text-[11px] text-[#737373]">
-                              Searching registered Collectors...
-                            </p>
-                          ) : buyerResults.length === 0 ? (
-                            <p className="px-4 py-3 text-[11px] text-[#737373]">
-                              No matching Collector found (excluding current owner).
-                            </p>
-                          ) : (
-                            buyerResults.map((b) => (
-                              <button
-                                key={b.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedBuyer(b)
-                                  setBuyerSearchQuery(`${b.fullName} (${b.email})`)
-                                  setBuyerDropdownOpen(false)
-                                  if (errorMsg) setErrorMsg(null)
-                                }}
-                                className="w-full text-left px-4 py-2.5 hover:bg-[#171717] flex items-center justify-between gap-3 transition-colors cursor-pointer"
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-xs text-white truncate">
-                                    {b.fullName}{' '}
-                                    <span className="text-[#737373] font-mono text-[10px]">
-                                      @{b.username}
-                                    </span>
-                                  </p>
-                                  <p className="text-[11px] text-[#888888] truncate">{b.email}</p>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="text-[10px] font-mono text-[#737373]">
-                                    {b.memberCode}
-                                  </span>
-                                  {b.kycStatus === 'VERIFIED' && (
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-[9px] font-mono text-[#10B981]">
-                                      KYC
-                                    </span>
-                                  )}
-                                </div>
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      )}
+                      {lookingUpBuyer ? (
+                        <Loader2
+                          aria-label="Resolving Collector account"
+                          className={`w-4 h-4 animate-spin absolute right-3.5 top-1/2 -translate-y-1/2 ${
+                            theme === 'light' ? 'text-[#0B0B0B]/60' : 'text-white/60'
+                          }`}
+                        />
+                      ) : selectedBuyer ? (
+                        <Check
+                          aria-label="Buyer verified"
+                          className={`w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 ${
+                            theme === 'light' ? 'text-emerald-700' : 'text-emerald-400'
+                          }`}
+                        />
+                      ) : null}
                     </div>
+
+                    {/* Contextual 2-Field Preview (No Global Directory, No KYC) */}
+                    {selectedBuyer && (
+                      <div
+                        className={`mt-2.5 px-3.5 py-2.5 rounded-[10px] border flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 ${
+                          theme === 'light'
+                            ? 'bg-[#F8F8F6] border-[#0B0B0B]/15'
+                            : 'bg-[#0B0B0B] border-white/[0.10]'
+                        }`}
+                      >
+                        {selectedBuyer.matchedBy !== 'username' && (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`text-[10px] font-sans uppercase tracking-[0.09em] shrink-0 ${
+                                theme === 'light' ? 'text-[#0B0B0B]/50' : 'text-[#7A7A7E]'
+                              }`}
+                            >
+                              USERNAME
+                            </span>
+                            <span
+                              className={`text-[12px] font-mono truncate ${
+                                theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                              }`}
+                            >
+                              {selectedBuyer.username ? `@${selectedBuyer.username}` : 'Not set'}
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedBuyer.matchedBy !== 'email' && (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`text-[10px] font-sans uppercase tracking-[0.09em] shrink-0 ${
+                                theme === 'light' ? 'text-[#0B0B0B]/50' : 'text-[#7A7A7E]'
+                              }`}
+                            >
+                              EMAIL
+                            </span>
+                            <span
+                              className={`text-[12px] font-mono truncate ${
+                                theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                              }`}
+                            >
+                              {selectedBuyer.email}
+                            </span>
+                          </div>
+                        )}
+
+                        {selectedBuyer.matchedBy !== 'address' && (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`text-[10px] font-sans uppercase tracking-[0.09em] shrink-0 ${
+                                theme === 'light' ? 'text-[#0B0B0B]/50' : 'text-[#7A7A7E]'
+                              }`}
+                            >
+                              STELLAR ADDRESS
+                            </span>
+                            <span
+                              title={selectedBuyer.stellarAddress || undefined}
+                              className={`text-[12px] font-mono truncate ${
+                                selectedBuyer.stellarAddress
+                                  ? theme === 'light'
+                                    ? 'text-[#0B0B0B]'
+                                    : 'text-white'
+                                  : theme === 'light'
+                                    ? 'text-[#0B0B0B]/45'
+                                    : 'text-white/45'
+                              }`}
+                            >
+                              {selectedBuyer.stellarAddress
+                                ? shortenStellarKey(selectedBuyer.stellarAddress)
+                                : 'Not connected'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {buyerLookupError && !lookingUpBuyer && !selectedBuyer && (
+                      <p
+                        role="alert"
+                        className={`text-[11.5px] mt-2 ${
+                          theme === 'light' ? 'text-red-600' : 'text-red-400/90'
+                        }`}
+                      >
+                        {buyerLookupError}
+                      </p>
+                    )}
                   </div>
 
-                  {/* Agreed Price + Expiry Date */}
+                  {/* Agreed Price + Expires On (24h HH:mm Masked Time Input) */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2 space-y-1.5">
                       <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
                         Agreed Price
                       </label>
-                      <div className="flex items-stretch bg-[#0B0B0B] border border-[#242424] rounded-lg overflow-hidden focus-within:border-white">
+                      <div className="flex items-stretch h-[44px] bg-[#0B0B0B] border border-[#242424] rounded-[10px] overflow-hidden focus-within:border-white/40">
                         <input
                           type="number"
                           step="0.01"
@@ -1173,7 +1491,7 @@ export default function QuotationFlowModal({
                             if (errorMsg) setErrorMsg(null)
                           }}
                           placeholder="0.00"
-                          className="flex-1 min-w-0 bg-transparent px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                          className="flex-1 min-w-0 bg-transparent px-4 py-2.5 text-sm font-mono text-white focus:outline-none"
                         />
                         <div className="flex items-center border-l border-[#242424] bg-[#161616] shrink-0">
                           {(['USDC', 'XLM'] as const).map((unit) => (
@@ -1184,7 +1502,7 @@ export default function QuotationFlowModal({
                                 setCurrency(unit)
                                 if (errorMsg) setErrorMsg(null)
                               }}
-                              className={`px-3.5 py-3 text-[11px] font-mono transition-colors cursor-pointer ${
+                              className={`px-3.5 h-full text-[11px] font-mono transition-colors cursor-pointer ${
                                 currency === unit
                                   ? 'bg-white text-black font-semibold'
                                   : 'text-[#737373] hover:text-white'
@@ -1198,19 +1516,55 @@ export default function QuotationFlowModal({
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]">
+                      <label
+                        htmlFor="quotation-expires-time-input"
+                        className="block text-[10px] uppercase tracking-[0.16em] text-[#888888]"
+                      >
                         Expires On
                       </label>
-                      <input
-                        type="date"
-                        required
-                        value={expirationDate}
-                        onChange={(e) => {
-                          setExpirationDate(e.target.value)
-                          if (errorMsg) setErrorMsg(null)
-                        }}
-                        className="w-full bg-[#0B0B0B] border border-[#242424] rounded-lg px-3 py-3 text-xs font-mono text-white focus:outline-none focus:border-white"
-                      />
+                      <div
+                        className={`h-[44px] w-full rounded-[10px] border pl-3.5 pr-3.5 flex items-center justify-between gap-2 transition-colors ${
+                          theme === 'light'
+                            ? 'bg-[#F8F8F6] border-[#0B0B0B]/15 focus-within:border-[#0B0B0B]'
+                            : 'bg-[#0B0B0B] border-white/[0.12] focus-within:border-white/40'
+                        }`}
+                      >
+                        <input
+                          id="quotation-expires-time-input"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={5}
+                          required
+                          value={expirationTime}
+                          onChange={(e) => {
+                            const formatted = formatMaskedTimeInput(
+                              e.target.value,
+                              expirationTime
+                            )
+                            setExpirationTime(formatted)
+                            if (errorMsg) setErrorMsg(null)
+                          }}
+                          placeholder="__:__"
+                          aria-label="Expires On 24-hour time (HH:MM)"
+                          className={`w-full font-mono text-[14px] tracking-[0.06em] tabular-nums bg-transparent outline-none ${
+                            theme === 'light'
+                              ? 'text-[#0B0B0B] placeholder:text-[#0B0B0B]/35'
+                              : 'text-white placeholder:text-white/35'
+                          }`}
+                        />
+                        <Clock
+                          className={`w-4 h-4 shrink-0 pointer-events-none ${
+                            theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                          }`}
+                        />
+                      </div>
+                      <p
+                        className={`text-[10px] ${
+                          theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-[#666666]'
+                        }`}
+                      >
+                        24h format (HH:MM)
+                      </p>
                     </div>
                   </div>
 
@@ -1277,9 +1631,9 @@ export default function QuotationFlowModal({
                         type="button"
                         disabled={submitting || !resolvedArtworkId}
                         onClick={() => void handleSubmitQuotation('SENT')}
-                        className="w-full rounded-full bg-white text-black py-3.5 px-5 text-xs sm:text-sm font-medium tracking-wide hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="w-full rounded-full bg-white text-black py-3.5 px-6 text-xs sm:text-sm font-medium tracking-wide whitespace-nowrap hover:bg-[#E5E5E5] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
-                        {submitIntent === 'SEND' ? 'Sending Quotation...' : 'Send Quotation'}
+                        {submitIntent === 'SEND' ? 'Sending Quotation...' : 'Send Quotation Link'}
                       </button>
                     </div>
                     <div className="flex justify-end">

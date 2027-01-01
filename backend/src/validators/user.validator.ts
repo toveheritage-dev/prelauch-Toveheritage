@@ -8,7 +8,7 @@ export const updateProfileSchema = z
     country: z.string().trim().min(2).max(80).optional(),
     phoneNumber: z.string().trim().min(5).max(40).optional(),
     whatsappLink: z.string().trim().min(5).max(300).optional(),
-    stellarPublicKey: stellarPublicKeySchema.optional(),
+    stellarPublicKey: stellarPublicKeySchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one profile field must be provided',
@@ -89,6 +89,15 @@ export const changePasswordSchema = z
     }
   )
 
+export const lookupCollectorQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(1, 'Enter a buyer username, email, or Stellar address')
+    .max(120),
+  artworkId: z.string().trim().max(120).optional(),
+})
+
 export const searchBuyersQuerySchema = z.object({
   q: z.string().trim().max(120).optional().default(''),
   artworkId: z.string().trim().max(120).optional(),
@@ -116,8 +125,8 @@ export const profileUpdateSchema = z
       .string()
       .trim()
       .regex(
-        /^[a-z0-9._]{3,30}$/,
-        'Username must be 3–30 characters using lowercase letters, numbers, dots, or underscores'
+        /^[a-z0-9._-]{3,30}$/,
+        'Username must be 3–30 characters using lowercase letters, numbers, dots, underscores, or hyphens'
       )
       .optional(),
     email: z

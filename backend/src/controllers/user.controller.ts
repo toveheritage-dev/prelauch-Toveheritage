@@ -28,6 +28,23 @@ export const changeOwnPassword = asyncHandler(async (req: Request, res: Response
   res.status(200).json({ success: true, data: result })
 })
 
+export const requestEmailChange = asyncHandler(async (req: Request, res: Response) => {
+  const result = await userService.requestAccountEmailChange(
+    req.user!.sub,
+    req.body.newEmail
+  )
+  res.status(200).json({ success: true, data: result })
+})
+
+export const verifyEmailChange = asyncHandler(async (req: Request, res: Response) => {
+  const profile = await userService.verifyAccountEmailChange(
+    req.user!.sub,
+    req.body.newEmail,
+    req.body.code
+  )
+  res.status(200).json({ success: true, data: profile })
+})
+
 export const updateProfile = asyncHandler(async (req: Request, res: Response) => {
   const user = await userService.updateOwnProfile(req.user!.sub, req.body)
   res.status(200).json({ success: true, data: user })
@@ -55,6 +72,28 @@ export const reviewKyc = asyncHandler(async (req: Request, res: Response) => {
     req.body.kycRevisionNote
   )
   res.status(200).json({ success: true, data: user })
+})
+
+export const lookupCollector = asyncHandler(async (req: Request, res: Response) => {
+  const buyer = await userService.lookupBuyerExact({
+    q: String(req.query.q || ''),
+    artworkId: req.query.artworkId as string | undefined,
+    requesterId: req.user!.sub,
+    requesterRole: req.user!.role,
+  })
+  if (!buyer) {
+    res.status(404).json({
+      success: false,
+      found: false,
+      error: {
+        code: 'BUYER_NOT_FOUND',
+        message:
+          'Collector account not found for this username, email, or Stellar address',
+      },
+    })
+    return
+  }
+  res.status(200).json({ success: true, data: buyer })
 })
 
 export const searchBuyers = asyncHandler(async (req: Request, res: Response) => {

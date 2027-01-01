@@ -99,30 +99,16 @@ function resolveTabFromPathname(pathname: string, fallback: DashboardTab): Dashb
   return fallback
 }
 
-function getCollectorInitials(
-  fullName?: string | null,
+function getUsernameInitials(
   username?: string | null,
   email?: string | null
 ): string {
-  const candidates = [fullName, username, email?.split('@')[0]]
-  for (const raw of candidates) {
-    const cleaned = (raw || '').trim().replace(/^@+/, '')
-    if (!cleaned) continue
-    const segments = cleaned
-      .split(/[._\s-]+/)
-      .map((part) => part.replace(/[^a-zA-Z0-9]/g, ''))
-      .filter(Boolean)
-
-    if (segments.length >= 2) {
-      return `${segments[0][0]}${segments[1][0]}`.toUpperCase()
-    }
-  }
-
-  for (const raw of candidates) {
-    const flat = (raw || '').trim().replace(/[^a-zA-Z0-9]/g, '')
-    if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
-    if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
-  }
+  const candidate = (username || email?.split('@')[0] || '')
+    .trim()
+    .replace(/^@+/, '')
+  const flat = candidate.replace(/[^a-zA-Z0-9]/g, '')
+  if (flat.length >= 2) return flat.slice(0, 2).toUpperCase()
+  if (flat.length === 1) return `${flat}${flat}`.toUpperCase()
   return 'TH'
 }
 
@@ -171,12 +157,38 @@ function getOutgoingSortRank(q: ApiQuotation): number {
   return 4
 }
 
+/** Format average holding period into adaptive singular/plural day, month, or year units. */
+function formatHoldingPeriod(avgDays: number | null): string {
+  if (avgDays === null || !Number.isFinite(avgDays)) {
+    return '—'
+  }
+
+  const safeDays = Math.max(0, avgDays)
+
+  // 1 year or more -> "year" / "years"
+  if (safeDays >= 365) {
+    const years = Number((safeDays / 365).toFixed(1))
+    const formattedYears = Number.isInteger(years) ? years.toString() : years.toFixed(1)
+    return `${formattedYears} ${years === 1 ? 'year' : 'years'}`
+  }
+
+  // Under 1 year, at least 1 month -> "month" / "months"
+  if (safeDays >= 30) {
+    const months = Math.min(11, Math.floor(safeDays / 30))
+    return `${months} ${months === 1 ? 'month' : 'months'}`
+  }
+
+  // Under 1 month -> "day" / "days"
+  const days = Math.floor(safeDays)
+  return `${days} ${days === 1 ? 'day' : 'days'}`
+}
+
 export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPageProps) {
   const { user, setUser, logout } = useAuth()
   const { theme } = useTheme()
   const {
     connected: walletConnected,
-    address: freighterAddress,
+    linkedAddress,
     xlmBalance,
     stellarConfig,
     connectWallet,
@@ -185,7 +197,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     prefetchCheckoutParams,
   } = useStellarWallet()
 
-  const activeWalletKey = freighterAddress || user?.stellarPublicKey || null
+  const activeWalletKey = linkedAddress
 
   const location = useLocation()
   const navigate = useNavigate()
@@ -510,7 +522,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
       return {
         totalArtists: 0,
         totalArtworks: 0,
-        avgHoldingPeriod: '—',
+        avgHoldingPeriod: formatHoldingPeriod(null),
         lastAcquisition: '—',
       }
     }
@@ -529,7 +541,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
       return {
         totalArtists,
         totalArtworks,
-        avgHoldingPeriod: '—',
+        avgHoldingPeriod: formatHoldingPeriod(null),
         lastAcquisition: '—',
       }
     }
@@ -539,14 +551,12 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
       0
     )
     const avgDays = totalDays / timestamps.length
-    const avgYears = avgDays / 365.25
-    const avgHoldingPeriod =
-      avgYears >= 0.1
-        ? `${avgYears.toFixed(1)} yrs`
-        : `${Math.max(1, Math.round(avgDays))} d`
+    const avgHoldingPeriod = formatHoldingPeriod(avgDays)
 
     const latestMs = Math.max(...timestamps)
-    const lastAcquisition = formatShortDate(new Date(latestMs).toISOString())
+    const lastAcquisition = Number.isFinite(latestMs)
+      ? formatShortDate(new Date(latestMs).toISOString())
+      : '—'
 
     return {
       totalArtists,
@@ -754,7 +764,9 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     }
   }
 
-  const collectorInitials = getCollectorInitials(user?.fullName, user?.username, user?.email)
+  const collectorUsername =
+    user?.username?.trim() || user?.email?.split('@')[0] || 'collector'
+  const collectorInitials = getUsernameInitials(user?.username, user?.email)
   const activeTabLabel =
     SIDEBAR_ITEMS.find((i) => i.id === activeTab)?.label || 'Galleries'
 
@@ -836,7 +848,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 style={{ color: 'var(--mv-fg)' }}
                 className="text-[13px] font-medium max-w-full truncate"
               >
-                {user?.fullName || user?.username || 'Collector'}
+                {collectorUsername}
               </p>
 
               <div className="mt-5 w-full text-left">
@@ -875,7 +887,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             </div>
           </div>
 
-          <nav className="mt-5 flex flex-col gap-2.5" aria-label="My Vault Navigation">
+          <nav className="mt-5 flex flex-col gap-1.5" aria-label="My Vault Navigation">
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon
               const isActive = activeTab === item.id
@@ -887,11 +899,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   onClick={() => navigateToTab(item.id)}
                   aria-label={isCollapsed ? item.label : undefined}
                   className={`th-mv-nav-item group relative ${
-                    isActive ? 'is-active font-medium' : 'font-normal'
-                  } flex items-center border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)] ${
+                    isActive ? 'th-vault-nav-active font-medium' : 'font-normal'
+                  } flex items-center transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${
                     isCollapsed
-                      ? 'w-11 h-11 mx-auto px-0 py-0 justify-center rounded-[12px]'
-                      : 'justify-between w-full px-4 py-3.5 rounded-[14px]'
+                      ? 'w-[38px] h-[38px] mx-auto px-0 py-0 justify-center rounded-[12px]'
+                      : 'justify-between w-full px-4 py-[11px] min-h-[42px] rounded-[14px]'
                   }`}
                 >
                   <span
@@ -899,9 +911,12 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                       isCollapsed ? 'justify-center gap-0' : 'gap-3.5'
                     }`}
                   >
-                    <Icon className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+                    <Icon
+                      strokeWidth={1.6}
+                      className="th-mv-nav-icon w-[17px] h-[17px] shrink-0 transition-all duration-200 ease-out"
+                    />
                     <span
-                      className={`th-mv-nav-label text-[14px] tracking-[0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
+                      className={`th-mv-nav-label font-sans text-[13.5px] leading-none tracking-[-0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
                         isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
                       }`}
                     >
@@ -912,8 +927,8 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     <span
                       className={`th-mv-btn-solid rounded-full font-semibold flex items-center justify-center leading-none shrink-0 transition-all duration-200 ${
                         isCollapsed
-                          ? 'absolute top-1 right-1 min-w-[16px] h-4 px-1 text-[9px]'
-                          : 'min-w-[20px] h-5 px-1.5 text-[10.5px]'
+                          ? 'absolute top-0.5 right-0.5 min-w-[15px] h-[15px] px-0.5 text-[8.5px]'
+                          : 'min-w-[18px] h-[18px] px-1 text-[10px]'
                       }`}
                     >
                       {pendingActionCount}
@@ -944,15 +959,18 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             type="button"
             onClick={logout}
             aria-label={isCollapsed ? 'Sign Out' : undefined}
-            className={`th-mv-nav-item group relative flex items-center border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)] ${
+            className={`th-mv-nav-item group relative flex items-center transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${
               isCollapsed
-                ? 'w-11 h-11 mx-auto px-0 py-0 justify-center rounded-[12px]'
-                : 'gap-3.5 w-full px-4 py-3 rounded-[14px]'
+                ? 'w-[38px] h-[38px] mx-auto px-0 py-0 justify-center rounded-[12px]'
+                : 'gap-3.5 w-full px-4 py-[11px] min-h-[42px] rounded-[14px]'
             }`}
           >
-            <LogOut className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
+            <LogOut
+              strokeWidth={1.6}
+              className="th-mv-nav-icon w-[17px] h-[17px] shrink-0 transition-all duration-200 ease-out"
+            />
             <span
-              className={`th-mv-nav-label text-[13px] tracking-[0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
+              className={`th-mv-nav-label font-sans text-[13.5px] leading-none tracking-[-0.01em] whitespace-nowrap overflow-hidden transition-all duration-200 ${
                 isCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
               }`}
             >
@@ -977,7 +995,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             backgroundColor: 'var(--mv-bg)',
             borderBottom: '1px solid var(--mv-line)',
           }}
-          className="px-4 sm:px-8 lg:px-10 h-14 flex items-center justify-between gap-3 sticky top-0 z-30"
+          className={`px-4 sm:px-8 lg:px-10 h-14 ${
+            activeTab === 'galleries' || activeTab === 'wallet'
+              ? 'flex md:hidden'
+              : 'flex'
+          } items-center justify-between gap-3 sticky top-0 z-30`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -1045,7 +1067,9 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           className={`flex-1 ${
             activeTab === 'profile' || activeTab === 'entitlement'
               ? 'py-4 sm:py-6 pb-20 md:pb-12'
-              : 'px-4 sm:px-8 lg:px-10 py-6 pb-28 md:pb-16 space-y-6'
+              : activeTab === 'galleries' || activeTab === 'wallet'
+                ? 'px-4 sm:px-8 lg:px-10 py-6 md:pt-8 pb-28 md:pb-16 space-y-6'
+                : 'px-4 sm:px-8 lg:px-10 py-6 pb-28 md:pb-16 space-y-6'
           }`}
         >
           {activeTab !== 'profile' && activeTab !== 'entitlement' && (
@@ -1071,118 +1095,111 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               </div>
             )}
 
-          {/* TAB 1: GALLERIES (Hairline Bordered Dark Editorial) */}
+          {/* TAB 1: GALLERIES (Open-Canvas 4-Column Editorial Header + Hairline Filter Bar) */}
           {activeTab === 'galleries' && (
             <div>
-              {/* 4-Column Hairline Bordered Stats Strip */}
-              <div
-                style={{
-                  backgroundColor: 'var(--mv-border-stats)',
-                  border: '1px solid var(--mv-border-stats)',
-                }}
-                className="grid grid-cols-2 lg:grid-cols-4 gap-px rounded-none overflow-hidden"
+              {/* Open-Canvas Breadcrumb */}
+              <nav
+                aria-label="Breadcrumb"
+                className="hidden md:flex items-center gap-2 font-sans text-[13px] mb-10"
               >
-                <div
-                  style={{ backgroundColor: 'var(--mv-surface)' }}
-                  className="px-5 py-4"
+                <span
+                  className={
+                    theme === 'light'
+                      ? 'text-[#0B0B0B]/45 font-normal'
+                      : 'text-[#6E6E73] font-normal'
+                  }
                 >
-                  <p
-                    style={{ color: 'var(--mv-fg-micro)' }}
-                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
-                  >
-                    TOTAL ARTISTS
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg)' }}
-                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
-                  >
-                    {galleriesMetrics.totalArtists}
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg-sub)' }}
-                    className="text-[10.5px] font-normal mt-1"
-                  >
-                    Across your collection
-                  </p>
-                </div>
+                  My Vault
+                </span>
+                <span
+                  className={
+                    theme === 'light' ? 'text-[#0B0B0B]/30' : 'text-[#4A4A4E]'
+                  }
+                >
+                  /
+                </span>
+                <span
+                  className={
+                    theme === 'light'
+                      ? 'text-[#0B0B0B] font-medium'
+                      : 'text-white font-medium'
+                  }
+                >
+                  Galleries
+                </span>
+              </nav>
 
-                <div
-                  style={{ backgroundColor: 'var(--mv-surface)' }}
-                  className="px-5 py-4"
-                >
-                  <p
-                    style={{ color: 'var(--mv-fg-micro)' }}
-                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+              {/* Strictly 4-Column Open-Canvas KPI Strip */}
+              <div
+                className={`bg-transparent grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-6 lg:gap-x-0 lg:divide-x ${
+                  theme === 'light'
+                    ? 'lg:divide-[#0B0B0B]/12'
+                    : 'lg:divide-white/[0.10]'
+                }`}
+              >
+                {[
+                  {
+                    label: 'TOTAL ARTISTS',
+                    value: String(galleriesMetrics.totalArtists),
+                    subtext: 'Across your collection',
+                  },
+                  {
+                    label: 'TOTAL ARTWORKS',
+                    value: String(galleriesMetrics.totalArtworks),
+                    subtext: 'Across your collection',
+                  },
+                  {
+                    label: 'AVG. HOLDING PERIOD',
+                    value: galleriesMetrics.avgHoldingPeriod,
+                    subtext: 'Weighted Average',
+                  },
+                  {
+                    label: 'LAST ACQUISITION',
+                    value: galleriesMetrics.lastAcquisition,
+                    subtext: 'Latest acquisition',
+                  },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="lg:px-8 lg:first:pl-1 lg:last:pr-1 py-2.5 flex flex-col justify-between min-w-0"
                   >
-                    TOTAL ARTWORKS
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg)' }}
-                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
-                  >
-                    {galleriesMetrics.totalArtworks}
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg-sub)' }}
-                    className="text-[10.5px] font-normal mt-1"
-                  >
-                    Across your collection
-                  </p>
-                </div>
-
-                <div
-                  style={{ backgroundColor: 'var(--mv-surface)' }}
-                  className="px-5 py-4"
-                >
-                  <p
-                    style={{ color: 'var(--mv-fg-micro)' }}
-                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
-                  >
-                    AVG. HOLDING PERIOD
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg)' }}
-                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
-                  >
-                    {galleriesMetrics.avgHoldingPeriod}
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg-sub)' }}
-                    className="text-[10.5px] font-normal mt-1"
-                  >
-                    Weighted average
-                  </p>
-                </div>
-
-                <div
-                  style={{ backgroundColor: 'var(--mv-surface)' }}
-                  className="px-5 py-4"
-                >
-                  <p
-                    style={{ color: 'var(--mv-fg-micro)' }}
-                    className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
-                  >
-                    LAST ACQUISITION
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg)' }}
-                    className="text-[24px] md:text-[26px] font-normal tracking-[-0.02em] tabular-nums mt-2 leading-none"
-                  >
-                    {galleriesMetrics.lastAcquisition}
-                  </p>
-                  <p
-                    style={{ color: 'var(--mv-fg-sub)' }}
-                    className="text-[10.5px] font-normal mt-1"
-                  >
-                    Latest acquisition
-                  </p>
-                </div>
+                    <p
+                      className={`font-sans text-[10.5px] font-medium uppercase tracking-[0.09em] ${
+                        theme === 'light' ? 'text-[#0B0B0B]/50' : 'text-[#7A7A7E]'
+                      }`}
+                    >
+                      {stat.label}
+                    </p>
+                    <p
+                      className={`font-serif lining-nums tabular-nums text-[24px] sm:text-[28px] xl:text-[32px] font-normal leading-tight tracking-[-0.01em] whitespace-nowrap mt-3.5 ${
+                        theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                      }`}
+                    >
+                      {stat.value}
+                    </p>
+                    <p
+                      className={`font-sans text-[11.5px] font-normal mt-3.5 ${
+                        theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-[#5A5A5E]'
+                      }`}
+                    >
+                      {stat.subtext}
+                    </p>
+                  </div>
+                ))}
               </div>
 
-              {/* Right-Aligned Hairline Filter Pills Row */}
+              {/* Single Full-Width Horizontal Hairline Divider */}
+              <div
+                className={`w-full border-b ${
+                  theme === 'light' ? 'border-[#0B0B0B]/12' : 'border-white/[0.10]'
+                } mt-8 mb-6`}
+              />
+
+              {/* Right-Aligned Hairline Pill Filter Bar & View Switcher */}
               <div
                 ref={galleryFilterRowRef}
-                className="flex flex-wrap items-center justify-end gap-2 mt-4 mb-6"
+                className="flex flex-wrap items-center justify-end gap-2.5 mb-6"
               >
                 {(
                   [
@@ -1235,14 +1252,17 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                         onClick={() =>
                           setOpenGalleryMenu((prev) => (prev === menu.id ? null : menu.id))
                         }
-                        className="th-mv-pill rounded-full px-3.5 py-1.5 text-[11px] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                        className={`rounded-full px-4 py-2 text-[12px] font-sans transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                          theme === 'light'
+                            ? 'th-keep-light bg-white border border-[#0B0B0B]/15 hover:border-[#0B0B0B]/35 text-[#0B0B0B]/75 hover:text-[#0B0B0B]'
+                            : 'bg-[#0E0E0E] border border-white/[0.12] hover:border-white/25 text-white/75 hover:text-white'
+                        }`}
                       >
                         <span>{menu.display}</span>
                         <ChevronDown
-                          style={{ color: 'var(--mv-fg-micro)' }}
-                          className={`w-3 h-3 transition-transform duration-150 ${
-                            isMenuOpen ? 'rotate-180' : ''
-                          }`}
+                          className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                            theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                          } ${isMenuOpen ? 'rotate-180' : ''}`}
                         />
                       </button>
 
@@ -1250,11 +1270,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                         <div
                           role="listbox"
                           aria-label={menu.ariaLabel}
-                          style={{
-                            backgroundColor: 'var(--mv-surface-alt)',
-                            border: '1px solid var(--mv-border-pill)',
-                          }}
-                          className="absolute right-0 top-[calc(100%+6px)] z-30 min-w-[160px] rounded-xl p-1"
+                          className={`absolute right-0 top-[calc(100%+6px)] z-30 min-w-[168px] rounded-xl p-1 border shadow-lg ${
+                            theme === 'light'
+                              ? 'bg-white border-[#0B0B0B]/15'
+                              : 'bg-[#0E0E0E] border-white/[0.12]'
+                          }`}
                         >
                           {menu.options.map((opt) => {
                             const selected = menu.value === opt.value
@@ -1268,15 +1288,14 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                                   menu.onSelect(opt.value)
                                   setOpenGalleryMenu(null)
                                 }}
-                                style={
+                                className={`w-full text-left px-3 py-1.5 rounded-lg text-[12px] font-sans cursor-pointer transition-colors ${
                                   selected
-                                    ? undefined
-                                    : { color: 'var(--mv-fg-muted)' }
-                                }
-                                className={`w-full text-left px-3 py-1.5 rounded-lg text-[11px] cursor-pointer transition-colors ${
-                                  selected
-                                    ? 'th-mv-btn-solid font-medium'
-                                    : 'hover:bg-white/[0.04]'
+                                    ? theme === 'light'
+                                      ? 'bg-[#0B0B0B]/10 text-[#0B0B0B] font-medium'
+                                      : 'bg-white/[0.12] text-white font-medium'
+                                    : theme === 'light'
+                                      ? 'text-[#0B0B0B]/65 hover:bg-[#0B0B0B]/[0.04] hover:text-[#0B0B0B]'
+                                      : 'text-white/65 hover:bg-white/[0.04] hover:text-white'
                                 }`}
                               >
                                 {opt.label}
@@ -1289,13 +1308,24 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   )
                 })}
 
-                <div className="th-mv-pill rounded-full p-0.5 flex items-center gap-0.5">
+                <div
+                  className={`inline-flex items-center gap-1 p-1 rounded-full border ${
+                    theme === 'light'
+                      ? 'bg-white border-[#0B0B0B]/15'
+                      : 'bg-[#0E0E0E] border-white/[0.12]'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
-                    style={viewMode === 'grid' ? undefined : { color: 'var(--mv-fg-micro)' }}
-                    className={`p-1.5 rounded-full cursor-pointer transition-colors ${
-                      viewMode === 'grid' ? 'th-mv-btn-solid' : 'hover:opacity-100 opacity-80'
+                    className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      viewMode === 'grid'
+                        ? theme === 'light'
+                          ? 'bg-[#0B0B0B]/12 text-[#0B0B0B]'
+                          : 'bg-white/[0.16] text-white'
+                        : theme === 'light'
+                          ? 'bg-transparent text-[#0B0B0B]/40 hover:text-[#0B0B0B]/75'
+                          : 'bg-transparent text-white/40 hover:text-white/75'
                     }`}
                     aria-label="Grid view"
                   >
@@ -1304,9 +1334,14 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => setViewMode('list')}
-                    style={viewMode === 'list' ? undefined : { color: 'var(--mv-fg-micro)' }}
-                    className={`p-1.5 rounded-full cursor-pointer transition-colors ${
-                      viewMode === 'list' ? 'th-mv-btn-solid' : 'hover:opacity-100 opacity-80'
+                    className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      viewMode === 'list'
+                        ? theme === 'light'
+                          ? 'bg-[#0B0B0B]/12 text-[#0B0B0B]'
+                          : 'bg-white/[0.16] text-white'
+                        : theme === 'light'
+                          ? 'bg-transparent text-[#0B0B0B]/40 hover:text-[#0B0B0B]/75'
+                          : 'bg-transparent text-white/40 hover:text-white/75'
                     }`}
                     aria-label="List view"
                   >
@@ -2308,7 +2343,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     style={{ color: 'var(--mv-fg)' }}
                     className="text-[13px] font-medium mt-3 max-w-full truncate"
                   >
-                    {user?.fullName || user?.username || 'Collector'}
+                    {collectorUsername}
                   </p>
                   <div className="mt-5 w-full text-left">
                     <span
@@ -2345,7 +2380,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   </div>
                 </div>
 
-                <nav className="mt-5 flex flex-col gap-2.5" aria-label="Mobile My Vault Navigation">
+                <nav className="mt-5 flex flex-col gap-1.5" aria-label="Mobile My Vault Navigation">
                   {SIDEBAR_ITEMS.map((item) => {
                     const Icon = item.icon
                     const isActive = activeTab === item.id
@@ -2360,17 +2395,20 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                           setMobileDrawerOpen(false)
                         }}
                         className={`th-mv-nav-item group relative ${
-                          isActive ? 'is-active font-medium' : 'font-normal'
-                        } flex items-center justify-between w-full px-4 py-3.5 rounded-[14px] border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)]`}
+                          isActive ? 'th-vault-nav-active font-medium' : 'font-normal'
+                        } flex items-center justify-between w-full px-4 py-[11px] min-h-[42px] rounded-[14px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40`}
                       >
                         <span className="flex items-center gap-3.5 min-w-0">
-                          <Icon className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
-                          <span className="th-mv-nav-label text-[14px] tracking-[0.01em] whitespace-nowrap truncate">
+                          <Icon
+                            strokeWidth={1.6}
+                            className="th-mv-nav-icon w-[17px] h-[17px] shrink-0 transition-all duration-200 ease-out"
+                          />
+                          <span className="th-mv-nav-label font-sans text-[13.5px] leading-none tracking-[-0.01em] whitespace-nowrap truncate">
                             {item.label}
                           </span>
                         </span>
                         {showBadge && (
-                          <span className="th-mv-btn-solid min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-semibold flex items-center justify-center leading-none shrink-0">
+                          <span className="th-mv-btn-solid min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold flex items-center justify-center leading-none shrink-0">
                             {pendingActionCount}
                           </span>
                         )}
@@ -2391,10 +2429,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     setMobileDrawerOpen(false)
                     logout()
                   }}
-                  className="th-mv-nav-item group relative flex items-center gap-3.5 w-full px-4 py-3 rounded-[14px] border-[1.5px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D6DF2]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--mv-bg,#0B0B0B)]"
+                  className="th-mv-nav-item group relative flex items-center gap-3.5 w-full px-4 py-[11px] min-h-[42px] rounded-[14px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
                 >
-                  <LogOut className="th-mv-nav-icon w-[19px] h-[19px] shrink-0 stroke-[1.5]" />
-                  <span className="th-mv-nav-label text-[13px] tracking-[0.01em] truncate">
+                  <LogOut
+                    strokeWidth={1.6}
+                    className="th-mv-nav-icon w-[17px] h-[17px] shrink-0 transition-all duration-200 ease-out"
+                  />
+                  <span className="th-mv-nav-label font-sans text-[13.5px] leading-none tracking-[-0.01em] truncate">
                     Sign Out
                   </span>
                 </button>
@@ -2442,7 +2483,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-white truncate">
-                  {user?.fullName || user?.username || 'Collector'}
+                  {collectorUsername}
                 </p>
                 <p className="text-[10px] font-mono text-[#888888] truncate">
                   {activeWalletKey ? shortenStellarKey(activeWalletKey) : 'Not Connected'}
@@ -2465,11 +2506,11 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
             </div>
 
             <div className="space-y-1">
-              {walletConnected && activeWalletKey ? (
+              {activeWalletKey ? (
                 <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#242424] bg-[#161616]">
                   <div className="min-w-0">
                     <span className="block text-[9px] uppercase tracking-[0.14em] text-emerald-400">
-                      Stellar Wallet Connected
+                      {walletConnected ? 'Stellar Wallet Connected' : 'Linked Stellar Wallet'}
                     </span>
                     <span className="block text-[11px] font-mono text-white truncate">
                       {shortenStellarKey(activeWalletKey)}
@@ -2479,7 +2520,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                   <button
                     type="button"
                     onClick={() => {
-                      disconnectWallet()
+                      void disconnectWallet()
                       close()
                     }}
                     className="px-2.5 py-1 rounded-lg border border-white/20 text-[10px] text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
@@ -2526,7 +2567,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
           artworkTitle={certPreviewWork.title}
           artworkId={certPreviewWork.id}
           artistName={certPreviewWork.artist?.name || 'Tove Artist'}
-          currentOwnerLabel={user?.fullName}
+          currentOwnerLabel={collectorUsername}
           imageUrl={certPreviewWork.imageUrl}
           certificate={certPreviewWork.certificate}
         />

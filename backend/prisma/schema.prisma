@@ -97,9 +97,15 @@ enum ShippingFeeRecipient {
   PLATFORM
 }
 
+enum OtpPurpose {
+  REGISTER
+  CHANGE_EMAIL
+}
+
 model User {
   id               String    @id @default(cuid())
   email            String    @unique
+  emailVerified    Boolean   @default(false)
   username         String?   @unique
   memberCode       String?   @unique
   passwordHash     String
@@ -117,15 +123,35 @@ model User {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  ownedArtworks     Artwork[]          @relation("ArtworkOwner")
-  buyerQuotations   Quotation[]        @relation("BuyerQuotations")
-  sellerQuotations  Quotation[]        @relation("SellerQuotations")
+  ownedArtworks     Artwork[]           @relation("ArtworkOwner")
+  buyerQuotations   Quotation[]         @relation("BuyerQuotations")
+  sellerQuotations  Quotation[]         @relation("SellerQuotations")
   ownershipRecords  OwnershipHistory[]
-  askRequests       AskLog[]           @relation("AskRequester")
-  askReceived       AskLog[]           @relation("AskOwnerCollector")
+  askRequests       AskLog[]            @relation("AskRequester")
+  askReceived       AskLog[]            @relation("AskOwnerCollector")
   activityLogs      ActivityLog[]
+  otpChallenges     EmailOtpChallenge[]
 
   @@index([role, kycStatus])
+}
+
+model EmailOtpChallenge {
+  id          String     @id @default(cuid())
+  userId      String?
+  purpose     OtpPurpose
+  targetEmail String
+  codeHash    String
+  expiresAt   DateTime
+  attempts    Int        @default(0)
+  lastSentAt  DateTime   @default(now())
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([purpose, targetEmail])
+  @@index([targetEmail, purpose])
+  @@index([userId])
 }
 
 model ArtistProfile {

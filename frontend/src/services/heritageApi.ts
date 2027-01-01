@@ -29,15 +29,33 @@ import type {
 } from '../types/api'
 
 export const authApi = {
+  checkUsername: (username: string) =>
+    api.get<{ available: boolean; valid: boolean; username: string }>(
+      '/auth/check-username',
+      { username }
+    ),
+
   register: (payload: {
+    username: string
     email: string
     password: string
-    fullName: string
     country?: string
     phoneNumber?: string
     whatsappLink?: string
     role?: 'COLLECTOR'
   }) => api.post<ApiAuthPayload>('/auth/register', payload, { skipAuth: true }),
+
+  verifyEmail: (payload: { email: string; code: string }) =>
+    api.post<{ user: ApiUser; token: string }>('/auth/verify-email', payload, {
+      skipAuth: true,
+    }),
+
+  resendVerificationCode: (payload: { email: string }) =>
+    api.post<{ sent: boolean; email: string; cooldownSeconds: number }>(
+      '/auth/resend-verification-code',
+      payload,
+      { skipAuth: true }
+    ),
 
   login: (payload: { email: string; password: string }) =>
     api.post<ApiAuthPayload>('/auth/login', payload, { skipAuth: true }),
@@ -51,11 +69,21 @@ export const authApi = {
   }) => api.post<{ changed: boolean; updatedAt: string }>('/auth/password', payload),
 }
 
+export const accountApi = {
+  requestEmailChange: (payload: { newEmail: string }) =>
+    api.post<{ sent: boolean; newEmail: string; cooldownSeconds: number }>(
+      '/account/email/request-change',
+      payload
+    ),
+
+  verifyEmailChange: (payload: { newEmail: string; code: string }) =>
+    api.post<ApiUser>('/account/email/verify-change', payload),
+}
+
 export const profileApi = {
   get: () => api.get<ApiUser>('/profile'),
   update: (payload: {
     username?: string
-    email?: string
     contactLink?: string
   }) => api.patch<ApiUser>('/profile', payload),
 }
@@ -67,7 +95,7 @@ export const usersApi = {
     country?: string
     phoneNumber?: string
     whatsappLink?: string
-    stellarPublicKey?: string
+    stellarPublicKey?: string | null
   }) => api.patch<ApiUser>('/users/me/profile', payload),
 
   submitKyc: (payload: {
@@ -89,6 +117,9 @@ export const usersApi = {
 
   searchBuyers: (query?: { q?: string; artworkId?: string; limit?: number }) =>
     api.get<ApiBuyerSearchResult[]>('/users/search-buyers', query),
+
+  lookupCollector: (query: { q: string; artworkId?: string }) =>
+    api.get<ApiBuyerSearchResult>('/collectors/lookup', query),
 
   reviewKyc: (
     userId: string,
@@ -230,7 +261,9 @@ export const quotationsApi = {
   create: (payload: {
     artworkId: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     sellerWalletAddress?: string
     agreedPrice: number
     shippingFee?: number
@@ -243,6 +276,9 @@ export const quotationsApi = {
     gallerySplitPct?: number
     settlementMode?: SettlementMode
     expirationDate?: string
+    expiresAt?: string
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
     status?: 'DRAFT' | 'SENT'
@@ -252,7 +288,9 @@ export const quotationsApi = {
   createByCollector: (payload: {
     artworkId: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     agreedPrice: number
     shippingFee?: number
     shippingFeeRecipient?: ShippingFeeRecipient
@@ -264,6 +302,9 @@ export const quotationsApi = {
     gallerySplitPct?: number
     settlementMode?: SettlementMode
     expirationDate?: string
+    expiresAt?: string
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
     status?: 'DRAFT' | 'SENT'
@@ -273,7 +314,9 @@ export const quotationsApi = {
   createByBackoffice: (payload: {
     artworkId: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     sellerWalletAddress?: string
     agreedPrice: number
     shippingFee?: number
@@ -286,6 +329,9 @@ export const quotationsApi = {
     gallerySplitPct?: number
     settlementMode?: SettlementMode
     expirationDate?: string
+    expiresAt?: string
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
     status?: 'DRAFT' | 'SENT'
@@ -298,12 +344,17 @@ export const quotationsApi = {
       action: 'SEND' | 'CANCEL' | 'UPDATE_DRAFT'
       artworkId?: string
       buyerId?: string
+      buyerUsername?: string
       buyerEmail?: string
+      buyerWalletAddress?: string
       agreedPrice?: number
       shippingFee?: number
       shippingFeeRecipient?: ShippingFeeRecipient
       currency?: 'XLM' | 'USDC'
       expirationDate?: string
+      expiresAt?: string
+      expiresTime?: string
+      tzOffsetMinutes?: number
       additionalTerms?: string
       notes?: string
     }

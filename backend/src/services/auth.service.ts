@@ -4,65 +4,216 @@ import { signAccessToken } from '../utils/jwt'
 import { prisma } from '../utils/prisma'
 import { sanitizeUser } from '../utils/serializers'
 import { logActivityAsync } from './audit.service'
+import { issueEmailOtp, verifyAndConsumeEmailOtp } from './otp.service'
+
+const USERNAME_FORMAT_REGEX = /^[a-z0-9._-]{3,30}$/
+
+export async function checkUsernameAvailability(
+  rawUsername: string,
+  excludeUserId?: string
+): Promise<{ available: boolean; valid: boolean; username: string }> {
+  const normalized = rawUsername.trim().replace(/^@+/, '').toLowerCase()
+  if (!USERNAME_FORMAT_REGEX.test(normalized)) {
+    return { available: false, valid: false, username: normalized }
+  }
+
+  const existing = await prisma.user.findFirst({
+    where: {
+      username: { equals: normalized, mode: 'insensitive' },
+      ...(excludeUserId ? { NOT: { id: excludeUserId } } : {}),
+    },
+    select: { id: true },
+  })
+
+  return {
+    available: !existing,
+    valid: true,
+    username: normalized,
+  }
+}
 
 export async function registerUser(input: {
+  username: string
   email: string
   password: string
-  fullName: string
+  fullName?: string
   country?: string
   phoneNumber?: string
   whatsappLink?: string
   role?: 'COLLECTOR'
 }) {
-  const existing = await prisma.user.findUnique({
-    where: { email: input.email },
+  const cleanUsername = input.username.trim().replace(/^@+/, '').toLowerCase()
+  const cleanEmail = input.email.trim().toLowerCase()
+
+  const existingByEmail = await prisma.user.findUnique({
+    where: { email: cleanEmail },
+    select: { id: true, emailVerified: true },
+  })
+
+  if (existingByEmail && existingByEmail.emailVerified) {
+    throw new AppError('Email is already registered', 409, 'EMAIL_ALREADY_EXISTS')
+  }
+
+  const existingByUsername = await prisma.user.findFirst({
+    where: {
+      username: { equals: cleanUsername, mode: 'insensitive' },
+      ...(existingByEmail ? { NOT: { id: existingByEmail.id } } : {}),
+    },
     select: { id: true },
   })
 
-  if (existing) {
-    throw new AppError('Email is already registered', 409, 'EMAIL_ALREADY_EXISTS')
+  if (existingByUsername) {
+    throw new AppError('This username is already taken.', 409, 'USERNAME_IN_USE')
   }
 
   const passwordHash = await bcrypt.hash(input.password, 10)
 
-  const user = await prisma.user.create({
-    data: {
-      email: input.email,
-      passwordHash,
-      fullName: input.fullName,
-      country: input.country,
-      phoneNumber: input.phoneNumber,
-      whatsappLink: input.whatsappLink,
-      role: 'COLLECTOR',
-      kycStatus: 'NOT_SUBMITTED',
-    },
+  const user = existingByEmail
+    ? await prisma.user.update({
+        where: { id: existingByEmail.id },
+        data: {
+          username: cleanUsername,
+          fullName: cleanUsername,
+          passwordHash,
+          country: input.country,
+          phoneNumber: input.phoneNumber,
+          whatsappLink: input.whatsappLink,
+          emailVerified: false,
+        },
+      })
+    : await prisma.user.create({
+        data: {
+          email: cleanEmail,
+          emailVerified: false,
+          username: cleanUsername,
+          passwordHash,
+          fullName: cleanUsername,
+          country: input.country,
+          phoneNumber: input.phoneNumber,
+          whatsappLink: input.whatsappLink,
+          role: 'COLLECTOR',
+          kycStatus: 'NOT_SUBMITTED',
+        },
+      })
+
+  await issueEmailOtp({
+    purpose: 'REGISTER',
+    targetEmail: user.email,
+    userId: user.id,
+    username: user.username,
+    enforceCooldown: false,
   })
 
   logActivityAsync({
     actorId: user.id,
     actorRole: user.role,
-    actorName: user.fullName,
-    action: 'USER_REGISTERED',
+    actorName: user.username || user.email,
+    action: 'USER_REGISTERED_PENDING_EMAIL_OTP',
     entityType: 'USER',
     entityId: user.id,
-    summary: `Collector account registered (${user.email})`,
-  })
-
-  const token = signAccessToken({
-    sub: user.id,
-    email: user.email,
-    role: user.role,
+    summary: `Registration OTP sent to @${user.username || cleanUsername} (${user.email})`,
   })
 
   return {
-    user: sanitizeUser(user),
+    requiresVerification: true,
+    email: user.email,
+    username: user.username || cleanUsername,
+    message: 'A 6-digit verification code has been sent to your email.',
+  }
+}
+
+export async function verifyRegistrationEmail(input: {
+  email: string
+  code: string
+}) {
+  const cleanEmail = input.email.trim().toLowerCase()
+  const existing = await prisma.user.findUnique({
+    where: { email: cleanEmail },
+  })
+
+  if (!existing) {
+    throw new AppError('Account not found for this email.', 404, 'USER_NOT_FOUND')
+  }
+
+  if (existing.emailVerified) {
+    throw new AppError(
+      'Email is already verified. Please log in.',
+      400,
+      'EMAIL_ALREADY_VERIFIED'
+    )
+  }
+
+  await verifyAndConsumeEmailOtp({
+    purpose: 'REGISTER',
+    targetEmail: cleanEmail,
+    code: input.code,
+    expectedUserId: existing.id,
+  })
+
+  const verifiedUser = await prisma.user.update({
+    where: { id: existing.id },
+    data: { emailVerified: true },
+  })
+
+  logActivityAsync({
+    actorId: verifiedUser.id,
+    actorRole: verifiedUser.role,
+    actorName: verifiedUser.username || verifiedUser.email,
+    action: 'USER_EMAIL_VERIFIED',
+    entityType: 'USER',
+    entityId: verifiedUser.id,
+    summary: `Email verified for @${verifiedUser.username || verifiedUser.email.split('@')[0]} (${verifiedUser.email})`,
+  })
+
+  const token = signAccessToken({
+    sub: verifiedUser.id,
+    email: verifiedUser.email,
+    role: verifiedUser.role,
+  })
+
+  return {
+    user: sanitizeUser(verifiedUser),
     token,
+  }
+}
+
+export async function resendRegistrationCode(input: { email: string }) {
+  const cleanEmail = input.email.trim().toLowerCase()
+  const existing = await prisma.user.findUnique({
+    where: { email: cleanEmail },
+    select: { id: true, email: true, username: true, emailVerified: true },
+  })
+
+  if (!existing) {
+    throw new AppError('Account not found for this email.', 404, 'USER_NOT_FOUND')
+  }
+
+  if (existing.emailVerified) {
+    throw new AppError(
+      'This email is already verified. Please log in.',
+      400,
+      'EMAIL_ALREADY_VERIFIED'
+    )
+  }
+
+  const { cooldownSeconds } = await issueEmailOtp({
+    purpose: 'REGISTER',
+    targetEmail: existing.email,
+    userId: existing.id,
+    username: existing.username,
+    enforceCooldown: true,
+  })
+
+  return {
+    sent: true,
+    email: existing.email,
+    cooldownSeconds,
   }
 }
 
 export async function loginUser(input: { email: string; password: string }) {
   const user = await prisma.user.findUnique({
-    where: { email: input.email },
+    where: { email: input.email.trim().toLowerCase() },
   })
 
   if (!user) {
@@ -74,6 +225,25 @@ export async function loginUser(input: { email: string; password: string }) {
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS')
   }
 
+  if (!user.emailVerified) {
+    await issueEmailOtp({
+      purpose: 'REGISTER',
+      targetEmail: user.email,
+      userId: user.id,
+      username: user.username,
+      enforceCooldown: true,
+    }).catch(() => {
+      // Allow clean redirect to verification screen even within 60s resend cooldown
+    })
+
+    return {
+      requiresVerification: true,
+      email: user.email,
+      username: user.username,
+      message: 'Please verify your email with the 6-digit code sent to your inbox.',
+    }
+  }
+
   const token = signAccessToken({
     sub: user.id,
     email: user.email,
@@ -83,7 +253,7 @@ export async function loginUser(input: { email: string; password: string }) {
   logActivityAsync({
     actorId: user.id,
     actorRole: user.role,
-    actorName: user.fullName,
+    actorName: user.username || user.fullName,
     action: 'USER_LOGIN',
     entityType: 'USER',
     entityId: user.id,

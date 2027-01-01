@@ -49,20 +49,21 @@ export type ShippingFeeRecipient = 'SELLER' | 'PLATFORM'
 
 export type BlockchainStepStatus = 'PENDING' | 'SETTLED' | 'SUCCEEDED' | 'FAILED_RETRYABLE'
 
+export type BuyerMatchedBy = 'username' | 'email' | 'address'
+
 export interface ApiBuyerSearchResult {
   id: string
-  fullName: string
-  username: string
+  username: string | null
   email: string
-  memberCode: string
-  country: string | null
-  kycStatus: KycStatus
+  stellarAddress: string | null
+  matchedBy: BuyerMatchedBy
 }
 
 export interface ApiUser {
   id: string
   username?: string | null
   email: string
+  emailVerified?: boolean
   fullName: string
   profilePhoto: string | null
   role: UserRole
@@ -87,8 +88,12 @@ export interface ApiUser {
 }
 
 export interface ApiAuthPayload {
-  user: ApiUser
-  token: string
+  user?: ApiUser
+  token?: string
+  requiresVerification?: boolean
+  email?: string
+  username?: string
+  message?: string
 }
 
 export interface ApiArtist {

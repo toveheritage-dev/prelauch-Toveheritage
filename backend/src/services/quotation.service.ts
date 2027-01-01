@@ -92,11 +92,93 @@ function resolveDefaultExpirationDate(rawDate?: Date): Date {
   return dt
 }
 
-async function resolveBuyerAccount(buyerId?: string, buyerEmail?: string) {
-  const buyer = await prisma.user.findFirst({
-    where: buyerId ? { id: buyerId } : { email: buyerEmail },
-    select: { id: true, fullName: true, email: true, role: true },
-  })
+function resolveExpirationFromTime(
+  expiresTime: string,
+  tzOffsetMinutes?: number
+): Date {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(expiresTime.trim())
+  if (!match) {
+    throw new AppError(
+      'Expiration time must be in valid 24h HH:mm format',
+      400,
+      'INVALID_EXPIRATION_DATE'
+    )
+  }
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  const now = new Date()
+
+  if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+    const localNow = new Date(now.getTime() - tzOffsetMinutes * 60_000)
+    let targetUtcMs =
+      Date.UTC(
+        localNow.getUTCFullYear(),
+        localNow.getUTCMonth(),
+        localNow.getUTCDate(),
+        hours,
+        minutes,
+        0,
+        0
+      ) +
+      tzOffsetMinutes * 60_000
+
+    if (targetUtcMs <= now.getTime()) {
+      targetUtcMs += 24 * 60 * 60 * 1000
+    }
+    return new Date(targetUtcMs)
+  }
+
+  const candidate = new Date(now)
+  candidate.setHours(hours, minutes, 0, 0)
+  if (candidate.getTime() <= now.getTime()) {
+    candidate.setDate(candidate.getDate() + 1)
+  }
+  return candidate
+}
+
+function resolveEffectiveExpirationDate(input: {
+  expirationDate?: Date
+  expiresAt?: Date
+  expiresTime?: string
+  tzOffsetMinutes?: number
+}): Date {
+  const explicitDate = input.expiresAt ?? input.expirationDate
+  if (explicitDate) return explicitDate
+  if (input.expiresTime) {
+    return resolveExpirationFromTime(input.expiresTime, input.tzOffsetMinutes)
+  }
+  return resolveDefaultExpirationDate()
+}
+
+async function resolveBuyerAccount(input: {
+  buyerId?: string
+  buyerUsername?: string
+  buyerEmail?: string
+  buyerWalletAddress?: string
+}) {
+  const cleanId = input.buyerId?.trim()
+  const cleanWallet = input.buyerWalletAddress?.trim()
+  const cleanEmail = input.buyerEmail?.trim().toLowerCase()
+  const cleanUsername = input.buyerUsername?.trim()
+
+  let whereClause: Prisma.UserWhereInput | null = null
+  if (cleanId) {
+    whereClause = { id: cleanId }
+  } else if (cleanWallet) {
+    whereClause = { stellarPublicKey: cleanWallet }
+  } else if (cleanEmail) {
+    whereClause = { email: { equals: cleanEmail, mode: 'insensitive' } }
+  } else if (cleanUsername) {
+    whereClause = { username: { equals: cleanUsername, mode: 'insensitive' } }
+  }
+
+  const buyer = whereClause
+    ? await prisma.user.findFirst({
+        where: whereClause,
+        select: { id: true, fullName: true, username: true, email: true, role: true },
+      })
+    : null
+
   if (!buyer) {
     throw new AppError(
       'Specified Buyer Collector account was not found',
@@ -271,7 +353,9 @@ export async function createCollectorQuotation(
   input: {
     artworkId: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     agreedPrice: number
     shippingFee?: number
     shippingFeeRecipient?: ShippingFeeRecipient
@@ -283,13 +367,16 @@ export async function createCollectorQuotation(
     gallerySplitPct?: number
     settlementMode?: SettlementMode
     expirationDate?: Date
+    expiresAt?: Date
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
     status?: 'DRAFT' | 'SENT'
     sendImmediately?: boolean
   }
 ) {
-  const effectiveExpirationDate = resolveDefaultExpirationDate(input.expirationDate)
+  const effectiveExpirationDate = resolveEffectiveExpirationDate(input)
   if (effectiveExpirationDate <= new Date()) {
     throw new AppError(
       'Expiration date must be in the future',
@@ -329,7 +416,7 @@ export async function createCollectorQuotation(
         gallerySplitPct,
         settlementMode,
       }),
-      resolveBuyerAccount(input.buyerId, input.buyerEmail),
+      resolveBuyerAccount(input),
     ])
 
   if (artwork.isLockedForTransaction) {
@@ -406,7 +493,9 @@ export async function createBackofficeQuotation(
   input: {
     artworkId: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     sellerWalletAddress?: string
     agreedPrice: number
     shippingFee?: number
@@ -419,13 +508,16 @@ export async function createBackofficeQuotation(
     gallerySplitPct?: number
     settlementMode?: SettlementMode
     expirationDate?: Date
+    expiresAt?: Date
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
     status?: 'DRAFT' | 'SENT'
     sendImmediately?: boolean
   }
 ) {
-  const effectiveExpirationDate = resolveDefaultExpirationDate(input.expirationDate)
+  const effectiveExpirationDate = resolveEffectiveExpirationDate(input)
   if (effectiveExpirationDate <= new Date()) {
     throw new AppError(
       'Expiration date must be in the future',
@@ -459,7 +551,7 @@ export async function createBackofficeQuotation(
       gallerySplitPct,
       settlementMode,
     }),
-    resolveBuyerAccount(input.buyerId, input.buyerEmail),
+    resolveBuyerAccount(input),
   ])
 
   if (artwork.isLockedForTransaction) {
@@ -563,12 +655,17 @@ export async function manageQuotation(
     action: 'SEND' | 'CANCEL' | 'UPDATE_DRAFT'
     artworkId?: string
     buyerId?: string
+    buyerUsername?: string
     buyerEmail?: string
+    buyerWalletAddress?: string
     agreedPrice?: number
     shippingFee?: number
     shippingFeeRecipient?: ShippingFeeRecipient
     currency?: 'XLM' | 'USDC'
     expirationDate?: Date
+    expiresAt?: Date
+    expiresTime?: string
+    tzOffsetMinutes?: number
     additionalTerms?: string
     notes?: string
   }
@@ -655,7 +752,14 @@ export async function manageQuotation(
     )
   }
 
-  if (input.expirationDate && input.expirationDate <= new Date()) {
+  const hasExplicitExpiration = Boolean(
+    input.expiresAt || input.expirationDate || input.expiresTime
+  )
+  const resolvedExpirationUpdate = hasExplicitExpiration
+    ? resolveEffectiveExpirationDate(input)
+    : undefined
+
+  if (resolvedExpirationUpdate && resolvedExpirationUpdate <= new Date()) {
     throw new AppError(
       'Expiration date must be in the future',
       400,
@@ -675,8 +779,11 @@ export async function manageQuotation(
   }
 
   let targetBuyerId = quotation.buyerId
-  if (quotation.status === 'DRAFT' && (input.buyerId || input.buyerEmail)) {
-    const resolvedBuyer = await resolveBuyerAccount(input.buyerId, input.buyerEmail)
+  if (
+    quotation.status === 'DRAFT' &&
+    (input.buyerId || input.buyerUsername || input.buyerEmail || input.buyerWalletAddress)
+  ) {
+    const resolvedBuyer = await resolveBuyerAccount(input)
     targetBuyerId = resolvedBuyer.id
   }
 
@@ -734,7 +841,7 @@ export async function manageQuotation(
       estimatedGasFee: breakdown.gasFeeEstimate,
       totalPayment: breakdown.totalPayment,
       breakdownSnapshot: breakdown as unknown as Prisma.InputJsonValue,
-      expirationDate: input.expirationDate ?? quotation.expirationDate,
+      expirationDate: resolvedExpirationUpdate ?? quotation.expirationDate,
       additionalTerms: input.additionalTerms ?? quotation.additionalTerms,
       notes: input.notes ?? quotation.notes,
       status: input.action === 'SEND' ? 'SENT' : quotation.status,

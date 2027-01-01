@@ -109,25 +109,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string) => {
       const res = await authApi.login({ email, password })
-      setAuthToken(res.token)
-      clearPrivateCache()
-      applyUser(res.user)
-      setLoading(false)
-      return res.user
+      if (res.token && res.user) {
+        setAuthToken(res.token)
+        clearPrivateCache()
+        applyUser(res.user)
+        setLoading(false)
+      }
+      return res
     },
     [applyUser]
   )
 
   const register = useCallback(
     async (payload: {
+      username: string
       email: string
       password: string
-      fullName: string
       country?: string
       phoneNumber?: string
       whatsappLink?: string
     }) => {
-      const res = await authApi.register({ ...payload, role: 'COLLECTOR' })
+      return authApi.register({ ...payload, role: 'COLLECTOR' })
+    },
+    []
+  )
+
+  const verifyEmail = useCallback(
+    async (email: string, code: string) => {
+      const res = await authApi.verifyEmail({ email, code })
       setAuthToken(res.token)
       clearPrivateCache()
       applyUser(res.user)
@@ -179,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         walletConnected,
         login,
         register,
+        verifyEmail,
         logout,
         refreshUser,
         setUser: applyUser,

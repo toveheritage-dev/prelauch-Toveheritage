@@ -18,6 +18,7 @@ import {
   signTransaction,
 } from '@stellar/freighter-api'
 import { useAuth } from '../../context/useAuth'
+import { clearPrivateCache } from '../../services/galleryCache'
 import { transactionsApi, usersApi } from '../../services/heritageApi'
 import type { ApiPublicStellarConfig } from '../../types/api'
 import {
@@ -512,10 +513,11 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     }
   }, [activePassphrase, prefetchCheckoutParams, syncPublicKeyToBackend])
 
-  const disconnectWallet = useCallback(() => {
+  const disconnectWallet = useCallback(async () => {
     localStorage.setItem(DISCONNECT_STORAGE_KEY, 'true')
     prefetchRef.current.account = null
     prefetchRef.current.accountAt = 0
+    attemptedBindKeysRef.current.clear()
     setConnected(false)
     setAddress(null)
     setNetwork(null)
@@ -523,7 +525,28 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     setXlmBalance(null)
     setAccountNeedsFunding(false)
     setWalletError(null)
-  }, [])
+    clearPrivateCache()
+
+    if (isAuthenticated && user && user.role !== 'BACKOFFICE' && user.stellarPublicKey) {
+      setUser({
+        ...user,
+        stellarPublicKey: null,
+      })
+      try {
+        const updated = await usersApi.updateProfile({ stellarPublicKey: null })
+        setUser(updated)
+      } catch (err) {
+        setWalletError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to unlink Stellar wallet from profile'
+        )
+      }
+    }
+  }, [isAuthenticated, setUser, user])
+
+  const linkedAddress =
+    address || (user && user.role !== 'BACKOFFICE' ? user.stellarPublicKey || null : null)
 
   const invalidateAccountCache = useCallback(() => {
     prefetchRef.current.account = null
@@ -940,6 +963,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         isFreighterInstalled,
         connected,
         address,
+        linkedAddress,
         network,
         networkPassphrase,
         isWrongNetwork,

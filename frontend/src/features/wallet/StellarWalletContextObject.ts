@@ -48,6 +48,7 @@ export interface StellarWalletContextValue {
   isFreighterInstalled: boolean
   connected: boolean
   address: string | null
+  linkedAddress: string | null
   network: string | null
   networkPassphrase: string | null
   isWrongNetwork: boolean
@@ -60,7 +61,7 @@ export interface StellarWalletContextValue {
   prefetchedFeeStroops: number
   clearWalletError: () => void
   connectWallet: () => Promise<string | null>
-  disconnectWallet: () => void
+  disconnectWallet: () => Promise<void>
   refreshBalance: (overrideAddress?: string | null) => Promise<void>
   prefetchCheckoutParams: (overrideAddress?: string | null) => Promise<PrefetchedCheckoutMeta>
   checkAccountActiveOnHorizon: (publicKey: string) => Promise<EscrowAccountCheckResult>

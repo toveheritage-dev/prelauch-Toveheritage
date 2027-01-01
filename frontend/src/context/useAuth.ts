@@ -1,20 +1,21 @@
 import { createContext, useContext } from 'react'
-import type { ApiUser } from '../types/api'
+import type { ApiAuthPayload, ApiUser } from '../types/api'
 
 export interface AuthContextValue {
   user: ApiUser | null
   isAuthenticated: boolean
   loading: boolean
   walletConnected: boolean
-  login: (email: string, password: string) => Promise<ApiUser>
+  login: (email: string, password: string) => Promise<ApiAuthPayload>
   register: (payload: {
+    username: string
     email: string
     password: string
-    fullName: string
     country?: string
     phoneNumber?: string
     whatsappLink?: string
-  }) => Promise<ApiUser>
+  }) => Promise<ApiAuthPayload>
+  verifyEmail: (email: string, code: string) => Promise<ApiUser>
   logout: () => void
   refreshUser: () => Promise<ApiUser | null>
   setUser: (user: ApiUser | null) => void

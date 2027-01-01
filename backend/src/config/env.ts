@@ -36,6 +36,11 @@ const envSchema = z.object({
   PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(50).default(10),
   DEFAULT_ARTIST_ROYALTY_PERCENT: z.coerce.number().min(0).max(25).default(5.0),
   DEFAULT_FIRST_COLLECTOR_ROYALTY_PERCENT: z.coerce.number().min(0).max(25).default(1.0),
+  SMTP_HOST: z.string().trim().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().trim().optional(),
+  SMTP_PASS: z.string().trim().optional(),
+  SMTP_FROM: z.string().trim().optional(),
 })
 
 const parsed = envSchema.safeParse(process.env)
