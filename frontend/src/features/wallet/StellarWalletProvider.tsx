@@ -20,7 +20,7 @@ import {
 import { useAuth } from '../../context/useAuth'
 import { clearPrivateCache } from '../../services/galleryCache'
 import { transactionsApi, usersApi } from '../../services/heritageApi'
-import type { ApiPublicStellarConfig } from '../../types/api'
+import type { ApiPublicStellarConfig, ApiUser } from '../../types/api'
 import {
   StellarWalletContext,
   type EscrowAccountCheckResult,
@@ -217,7 +217,6 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
   const [prefetchedFeeStroops, setPrefetchedFeeStroops] = useState<number>(
     DEFAULT_PRIORITY_FEE_STROOPS
   )
-  const attemptedBindKeysRef = useRef<Set<string>>(new Set())
 
   const prefetchRef = useRef<AccountAndFeeCache>({
     address: null,
@@ -343,18 +342,40 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     [address, prefetchCheckoutParams]
   )
 
-  const syncPublicKeyToBackend = useCallback(
-    async (publicKey: string) => {
-      if (!isAuthenticated || !user) return
-      // Backoffice admins sign with the shared platform Escrow wallet; never overwrite a user profile key.
-      if (user.role === 'BACKOFFICE') return
-      if (!/^G[A-Z2-7]{55}$/.test(publicKey)) return
-      if (user.stellarPublicKey === publicKey) return
+  const bindPermanentWallet = useCallback(
+    async (rawPublicKey: string): Promise<ApiUser> => {
+      if (!isAuthenticated || !user) {
+        throw new Error('Authentication required before permanently binding a wallet.')
+      }
+      if (user.role === 'BACKOFFICE') {
+        throw new Error('Backoffice accounts use the shared platform Treasury escrow.')
+      }
+
+      const cleanKey = rawPublicKey.trim().toUpperCase()
+      if (!/^G[A-Z2-7]{55}$/.test(cleanKey)) {
+        throw new Error('Invalid Stellar public key detected from Freighter.')
+      }
+
+      if (user.stellarPublicKey) {
+        if (user.stellarPublicKey === cleanKey) {
+          return user
+        }
+        throw new Error(
+          'Your account already has a permanently bound Stellar wallet and it cannot be changed.'
+        )
+      }
 
       const updatedUser = await usersApi.updateProfile({
-        stellarPublicKey: publicKey,
+        stellarPublicKey: cleanKey,
       })
+      clearPrivateCache()
       setUser(updatedUser)
+      try {
+        localStorage.removeItem(DISCONNECT_STORAGE_KEY)
+      } catch {
+        // Ignore storage restrictions
+      }
+      return updatedUser
     },
     [isAuthenticated, setUser, user]
   )
@@ -373,6 +394,10 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const boundWalletAddress =
+    user && user.role !== 'BACKOFFICE' ? user.stellarPublicKey || null : null
+  const isBackofficeUser = user?.role === 'BACKOFFICE'
+
   useEffect(() => {
     let active = true
     let watcher: WatchWalletChanges | null = null
@@ -385,9 +410,17 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         setIsFreighterInstalled(installed)
         if (!installed) return
 
+        // Only allow temporary local disconnect suppression for Backoffice local escrow signer
         const manuallyDisconnected =
-          localStorage.getItem(DISCONNECT_STORAGE_KEY) === 'true'
+          isBackofficeUser && localStorage.getItem(DISCONNECT_STORAGE_KEY) === 'true'
         if (manuallyDisconnected) return
+        if (!isBackofficeUser) {
+          try {
+            localStorage.removeItem(DISCONNECT_STORAGE_KEY)
+          } catch {
+            // Ignore storage errors
+          }
+        }
 
         const allowedRes = await isAllowed()
         if (!active || !allowedRes.isAllowed) return
@@ -396,7 +429,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         if (!active) return
 
         if (addrRes.address) {
-          setAddress(addrRes.address)
+          setAddress(addrRes.address.trim().toUpperCase())
           setNetwork(netRes.network)
           setNetworkPassphrase(netRes.networkPassphrase)
           setConnected(true)
@@ -405,9 +438,9 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         watcher = new WatchWalletChanges(3000)
         watcher.watch(({ address: nextAddr, network: nextNet, networkPassphrase: nextPass }) => {
           if (!active) return
-          if (localStorage.getItem(DISCONNECT_STORAGE_KEY) === 'true') return
+          if (isBackofficeUser && localStorage.getItem(DISCONNECT_STORAGE_KEY) === 'true') return
           if (nextAddr) {
-            setAddress(nextAddr)
+            setAddress(nextAddr.trim().toUpperCase())
             setNetwork(nextNet || null)
             setNetworkPassphrase(nextPass || null)
             setConnected(true)
@@ -424,46 +457,14 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       active = false
       watcher?.stop()
     }
-  }, [])
+  }, [isBackofficeUser])
 
   useEffect(() => {
     if (!connected || !address || isWrongNetwork) {
       return
     }
-    void prefetchCheckoutParams(address)
-  }, [connected, address, isWrongNetwork, prefetchCheckoutParams])
-
-  const userId = user?.id
-  const userRole = user?.role
-  const userStellarKey = user?.stellarPublicKey
-  useEffect(() => {
-    if (!connected || !address || !isAuthenticated || !userId) return
-    if (userRole === 'BACKOFFICE') return
-    if (userStellarKey === address) return
-    if (!/^G[A-Z2-7]{55}$/.test(address)) return
-
-    const attemptKey = `${userId}:${address}`
-    if (attemptedBindKeysRef.current.has(attemptKey)) return
-    attemptedBindKeysRef.current.add(attemptKey)
-
-    let active = true
-    usersApi
-      .updateProfile({ stellarPublicKey: address })
-      .then((updatedUser) => {
-        if (active) setUser(updatedUser)
-      })
-      .catch((err) => {
-        if (!active) return
-        setWalletError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to bind Freighter public key to your profile'
-        )
-      })
-    return () => {
-      active = false
-    }
-  }, [connected, address, isAuthenticated, setUser, userId, userRole, userStellarKey])
+    void prefetchCheckoutParams(boundWalletAddress || address)
+  }, [connected, address, isWrongNetwork, boundWalletAddress, prefetchCheckoutParams])
 
   const connectWallet = useCallback(async (): Promise<string | null> => {
     setConnecting(true)
@@ -491,7 +492,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       }
 
       const netRes = await readFreighterNetwork()
-      const activeAddr = accessRes.address
+      const activeAddr = accessRes.address.trim().toUpperCase()
       const activeNet = netRes.network
       const activePass = netRes.networkPassphrase
 
@@ -500,24 +501,28 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       setNetworkPassphrase(activePass)
       setConnected(true)
 
-      await Promise.all([
-        syncPublicKeyToBackend(activeAddr),
-        isStellarTestnet(activeNet, activePass, activePassphrase)
-          ? prefetchCheckoutParams(activeAddr)
-          : Promise.resolve(),
-      ])
+      if (isStellarTestnet(activeNet, activePass, activePassphrase)) {
+        await prefetchCheckoutParams(activeAddr)
+      }
 
       return activeAddr
     } finally {
       setConnecting(false)
     }
-  }, [activePassphrase, prefetchCheckoutParams, syncPublicKeyToBackend])
+  }, [activePassphrase, prefetchCheckoutParams])
 
   const disconnectWallet = useCallback(async () => {
+    // Collector bound wallets are immutable and cannot be disconnected or unlinked.
+    if (!isBackofficeUser) {
+      if (boundWalletAddress) {
+        setWalletError('A bound Stellar wallet is permanent and cannot be disconnected.')
+      }
+      return
+    }
+
     localStorage.setItem(DISCONNECT_STORAGE_KEY, 'true')
     prefetchRef.current.account = null
     prefetchRef.current.accountAt = 0
-    attemptedBindKeysRef.current.clear()
     setConnected(false)
     setAddress(null)
     setNetwork(null)
@@ -526,27 +531,16 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     setAccountNeedsFunding(false)
     setWalletError(null)
     clearPrivateCache()
+  }, [boundWalletAddress, isBackofficeUser])
 
-    if (isAuthenticated && user && user.role !== 'BACKOFFICE' && user.stellarPublicKey) {
-      setUser({
-        ...user,
-        stellarPublicKey: null,
-      })
-      try {
-        const updated = await usersApi.updateProfile({ stellarPublicKey: null })
-        setUser(updated)
-      } catch (err) {
-        setWalletError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to unlink Stellar wallet from profile'
-        )
-      }
-    }
-  }, [isAuthenticated, setUser, user])
-
-  const linkedAddress =
-    address || (user && user.role !== 'BACKOFFICE' ? user.stellarPublicKey || null : null)
+  // Authoritative permanently bound address for Collectors; live Freighter address for Backoffice
+  const linkedAddress = isBackofficeUser ? address : boundWalletAddress
+  const freighterMismatch = Boolean(
+    boundWalletAddress &&
+      connected &&
+      address &&
+      boundWalletAddress.toUpperCase() !== address.toUpperCase()
+  )
 
   const invalidateAccountCache = useCallback(() => {
     prefetchRef.current.account = null
@@ -633,12 +627,21 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     }
 
     const addrRes = await getAddress()
-    const signerAddress = addrRes.address || address
+    const signerAddress = (addrRes.address || address || '').trim().toUpperCase()
     if (!signerAddress) {
       throw new Error('Unable to read active Stellar public key from Freighter.')
     }
+    if (
+      boundWalletAddress &&
+      signerAddress !== boundWalletAddress.trim().toUpperCase()
+    ) {
+      const shortBound = `${boundWalletAddress.slice(0, 6)}...${boundWalletAddress.slice(-4)}`
+      throw new Error(
+        `Please switch your Freighter extension back to your permanently bound wallet (${shortBound}) before signing.`
+      )
+    }
     return signerAddress
-  }, [activePassphrase, address, connectWallet, connected, network, networkPassphrase])
+  }, [activePassphrase, address, boundWalletAddress, connectWallet, connected, network, networkPassphrase])
 
   /**
    * Always fetches a fresh Horizon AccountResponse (never uses cached sequence number)
@@ -683,9 +686,10 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
 
   const hasCertificateTrustline = useCallback(
     async ({ assetCode, issuerPublicKey }: TrustlineParams): Promise<boolean> => {
-      if (!address || !/^G[A-Z2-7]{55}$/.test(issuerPublicKey)) return false
+      const targetKey = boundWalletAddress || address
+      if (!targetKey || !/^G[A-Z2-7]{55}$/.test(issuerPublicKey)) return false
       try {
-        const account = await getHorizonClient(horizonUrl).loadAccount(address)
+        const account = await getHorizonClient(horizonUrl).loadAccount(targetKey)
         return account.balances.some((line) => {
           if (
             line.asset_type !== 'credit_alphanum4' &&
@@ -702,7 +706,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         return false
       }
     },
-    [address, horizonUrl]
+    [address, boundWalletAddress, horizonUrl]
   )
 
   const authorizeCertificateTrustline = useCallback(
@@ -964,6 +968,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         connected,
         address,
         linkedAddress,
+        freighterMismatch,
         network,
         networkPassphrase,
         isWrongNetwork,
@@ -976,6 +981,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         prefetchedFeeStroops,
         clearWalletError: () => setWalletError(null),
         connectWallet,
+        bindPermanentWallet,
         disconnectWallet,
         refreshBalance,
         prefetchCheckoutParams,

@@ -120,6 +120,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyUser]
   )
 
+  const loginWithFreighter = useCallback(
+    (payload: { user: ApiUser; token: string }) => {
+      try {
+        window.localStorage.removeItem('tove_heritage_freighter_disconnected')
+      } catch {
+        // Ignore storage errors
+      }
+      setAuthToken(payload.token)
+      clearPrivateCache()
+      applyUser(payload.user)
+      setLoading(false)
+    },
+    [applyUser]
+  )
+
   const register = useCallback(
     async (payload: {
       username: string
@@ -176,8 +191,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const disconnectFreighterWallet = useCallback(() => {
+    // Once a wallet is bound to a Collector account, it is permanent and cannot be disconnected.
+    if (user?.stellarPublicKey) {
+      setWalletConnected(true)
+      return
+    }
     setWalletConnected(false)
-  }, [])
+  }, [user?.stellarPublicKey])
 
   return (
     <AuthContext.Provider
@@ -187,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         walletConnected,
         login,
+        loginWithFreighter,
         register,
         verifyEmail,
         logout,

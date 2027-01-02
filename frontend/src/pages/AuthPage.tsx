@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { AlertCircle, ChevronLeft, Eye, EyeOff } from 'lucide-react'
+import { AlertCircle, ChevronLeft, Eye, EyeOff, Wallet } from 'lucide-react'
+import {
+  getNetworkDetails,
+  isConnected,
+  requestAccess,
+  signMessage,
+} from '@stellar/freighter-api'
 import ladyJaneImg from '../assets/art-lady-jane-grey.jpg'
 import ToveMonogram from '../components/ToveMonogram'
 import ThemeToggleSwitch from '../components/ThemeToggleSwitch'
@@ -15,10 +21,47 @@ interface AuthPageProps {
 
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/
 
+function extractFreighterError(err: unknown): string | null {
+  if (!err) return null
+  if (typeof err === 'string') return err
+  if (
+    typeof err === 'object' &&
+    'message' in err &&
+    typeof (err as { message?: unknown }).message === 'string'
+  ) {
+    return (err as { message: string }).message
+  }
+  return String(err)
+}
+
+function normalizeFreighterSignature(raw: unknown): string | null {
+  if (!raw) return null
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    return trimmed || null
+  }
+  let bytes: Uint8Array | null = null
+  if (raw instanceof Uint8Array) {
+    bytes = raw
+  } else if (
+    typeof raw === 'object' &&
+    'data' in raw &&
+    Array.isArray((raw as { data?: unknown }).data)
+  ) {
+    bytes = Uint8Array.from((raw as { data: number[] }).data)
+  }
+  if (!bytes || bytes.length === 0) return null
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return window.btoa(binary)
+}
+
 export default function AuthPage({ mode = 'login' }: AuthPageProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login, register, verifyEmail } = useAuth()
+  const { login, loginWithFreighter, register, verifyEmail } = useAuth()
   const isSignup = mode === 'signup'
 
   const [form, setForm] = useState({
@@ -37,8 +80,12 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [freighterStage, setFreighterStage] = useState<
+    null | 'connecting' | 'signing' | 'verifying'
+  >(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [forgotOpen, setForgotOpen] = useState(false)
+  const freighterBusy = freighterStage !== null
 
   // Step 2: Email OTP Verification State (Registration or unverified Login)
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null)
@@ -259,6 +306,71 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
       setOtpError(err instanceof Error ? err.message : 'Unable to resend code.')
     } finally {
       setOtpBusy(false)
+    }
+  }
+
+  const handleFreighterSignIn = async () => {
+    if (submitting || freighterBusy || isSignup) return
+    setErrorMsg(null)
+    setFreighterStage('connecting')
+    try {
+      const conn = await isConnected()
+      if (!conn.isConnected || conn.error) {
+        throw new Error(
+          extractFreighterError(conn.error) ||
+            'Freighter Wallet browser extension not detected. Please install or unlock Freighter and try again.'
+        )
+      }
+
+      const accessRes = await requestAccess()
+      const accessErr = extractFreighterError(accessRes.error)
+      if (accessErr || !accessRes.address) {
+        throw new Error(accessErr || 'Freighter wallet access was declined.')
+      }
+
+      const publicKey = accessRes.address.trim().toUpperCase()
+      setFreighterStage('signing')
+
+      const challenge = await authApi.freighterChallenge({ publicKey })
+      const netDetails = await getNetworkDetails().catch(() => null)
+      const networkPassphrase =
+        netDetails && !netDetails.error ? netDetails.networkPassphrase || undefined : undefined
+
+      const signed = await signMessage(challenge.message, {
+        address: publicKey,
+        ...(networkPassphrase ? { networkPassphrase } : {}),
+      })
+
+      const signErr = extractFreighterError(signed.error)
+      if (signErr) {
+        throw new Error(signErr)
+      }
+
+      if (signed.signerAddress && signed.signerAddress.trim().toUpperCase() !== publicKey) {
+        throw new Error(
+          'Freighter signed the login challenge with a different wallet than selected.'
+        )
+      }
+
+      const signature = normalizeFreighterSignature(signed.signedMessage)
+      if (!signature) {
+        throw new Error('Freighter signature request was cancelled.')
+      }
+
+      setFreighterStage('verifying')
+      const authRes = await authApi.freighterVerify({
+        publicKey,
+        nonce: challenge.nonce,
+        signature,
+      })
+      loginWithFreighter(authRes)
+      navigateAfterAuth(authRes.user)
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to sign in with Freighter.'
+      )
+    } finally {
+      setFreighterStage(null)
     }
   }
 
@@ -584,6 +696,7 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                   type="submit"
                   disabled={
                     submitting ||
+                    freighterBusy ||
                     (isSignup &&
                       (usernameStatus === 'checking' || usernameStatus === 'taken'))
                   }
@@ -598,6 +711,36 @@ export default function AuthPage({ mode = 'login' }: AuthPageProps) {
                       : 'Login'}
                 </button>
               </form>
+
+              {!isSignup && (
+                <>
+                  <div className="my-5 flex items-center gap-3">
+                    <span className="flex-1 border-t border-[#242424]" />
+                    <span className="text-[10px] uppercase tracking-[0.18em] text-[#737373]">
+                      or
+                    </span>
+                    <span className="flex-1 border-t border-[#242424]" />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={submitting || freighterBusy}
+                    onClick={() => void handleFreighterSignIn()}
+                    className="w-full flex items-center justify-center gap-2.5 border border-[#333333] hover:border-white bg-transparent text-white rounded-full py-3 px-5 text-xs sm:text-sm font-normal tracking-[0.01em] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Wallet className="w-4 h-4 stroke-[1.6]" />
+                    <span>
+                      {freighterStage === 'connecting'
+                        ? 'Connecting Freighter...'
+                        : freighterStage === 'signing'
+                          ? 'Waiting for signature...'
+                          : freighterStage === 'verifying'
+                            ? 'Signing in...'
+                            : 'Sign in with Freighter'}
+                    </span>
+                  </button>
+                </>
+              )}
 
               <p className="text-center text-xs text-[#737373] mt-6">
                 {isSignup ? 'Already have an account? ' : "Don't have an account? "}

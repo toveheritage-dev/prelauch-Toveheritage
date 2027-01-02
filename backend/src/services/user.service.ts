@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs'
-import type { KycStatus, Prisma, UserRole } from '@prisma/client'
+import { StrKey } from '@stellar/stellar-sdk'
+import { Prisma, type KycStatus, type UserRole } from '@prisma/client'
 import { QUOTATION_CREATOR_FORBIDDEN_MESSAGE } from '../middlewares/auth.middleware'
 import { AppError } from '../utils/AppError'
 import { prisma } from '../utils/prisma'
@@ -351,6 +352,86 @@ export async function changeOwnPassword(
   }
 }
 
+async function resolvePermanentWalletBinding(
+  userId: string,
+  rawKey: string | null | undefined
+): Promise<
+  | { action: 'NONE' }
+  | { action: 'IDEMPOTENT'; publicKey: string }
+  | { action: 'BIND'; publicKey: string }
+> {
+  if (rawKey === undefined) {
+    return { action: 'NONE' }
+  }
+
+  if (rawKey === null || rawKey.trim() === '') {
+    throw new AppError(
+      'A bound Stellar wallet is permanent and cannot be disconnected.',
+      403,
+      'WALLET_IMMUTABLE'
+    )
+  }
+
+  const normalizedKey = rawKey.trim().toUpperCase()
+  if (!StrKey.isValidEd25519PublicKey(normalizedKey)) {
+    throw new AppError(
+      'Invalid Stellar public key format (expected G... 56 chars)',
+      400,
+      'INVALID_STELLAR_KEY'
+    )
+  }
+
+  const currentUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, stellarPublicKey: true },
+  })
+  if (!currentUser) {
+    throw new AppError('User account not found', 404, 'USER_NOT_FOUND')
+  }
+
+  if (currentUser.stellarPublicKey) {
+    if (currentUser.stellarPublicKey === normalizedKey) {
+      return { action: 'IDEMPOTENT', publicKey: normalizedKey }
+    }
+    throw new AppError(
+      'Your account already has a permanently bound Stellar wallet and it cannot be changed.',
+      409,
+      'WALLET_ALREADY_BOUND'
+    )
+  }
+
+  const existingOther = await prisma.user.findFirst({
+    where: {
+      stellarPublicKey: normalizedKey,
+      NOT: { id: userId },
+    },
+    select: { id: true },
+  })
+  if (existingOther) {
+    throw new AppError(
+      'This Stellar wallet is already permanently bound to another account.',
+      409,
+      'STELLAR_KEY_IN_USE'
+    )
+  }
+
+  return { action: 'BIND', publicKey: normalizedKey }
+}
+
+function rethrowUniqueWalletConstraint(err: unknown): never {
+  if (
+    err instanceof Prisma.PrismaClientKnownRequestError &&
+    err.code === 'P2002'
+  ) {
+    throw new AppError(
+      'This Stellar wallet is already permanently bound to another account.',
+      409,
+      'STELLAR_KEY_IN_USE'
+    )
+  }
+  throw err
+}
+
 export async function updateOwnProfile(
   userId: string,
   input: {
@@ -362,43 +443,45 @@ export async function updateOwnProfile(
     stellarPublicKey?: string | null
   }
 ) {
-  if (input.stellarPublicKey) {
-    const existingWallet = await prisma.user.findFirst({
-      where: {
-        stellarPublicKey: input.stellarPublicKey,
-        NOT: { id: userId },
-      },
-      select: { id: true },
-    })
-    if (existingWallet) {
-      throw new AppError(
-        'Stellar public key is already bound to another account',
-        409,
-        'STELLAR_KEY_IN_USE'
-      )
-    }
+  const walletDecision = await resolvePermanentWalletBinding(
+    userId,
+    input.stellarPublicKey
+  )
+
+  const { stellarPublicKey: _ignoredWallet, ...otherFields } = input
+  const data: Prisma.UserUpdateInput = { ...otherFields }
+  if (walletDecision.action === 'BIND') {
+    data.stellarPublicKey = walletDecision.publicKey
   }
 
-  const updated = await prisma.user.update({
-    where: { id: userId },
-    data: input,
-  })
+  if (Object.keys(data).length === 0 && walletDecision.action === 'IDEMPOTENT') {
+    const existing = await prisma.user.findUnique({ where: { id: userId } })
+    if (!existing) {
+      throw new AppError('User account not found', 404, 'USER_NOT_FOUND')
+    }
+    return sanitizeUser(existing)
+  }
+
+  let updated
+  try {
+    updated = await prisma.user.update({
+      where: { id: userId },
+      data,
+    })
+  } catch (err) {
+    rethrowUniqueWalletConstraint(err)
+  }
 
   await logActivity({
     actorId: updated.id,
     actorRole: updated.role,
     actorName: updated.fullName,
-    action: input.stellarPublicKey
-      ? 'WALLET_BOUND'
-      : input.stellarPublicKey === null
-        ? 'WALLET_DISCONNECTED'
-        : 'PROFILE_UPDATED',
+    action: walletDecision.action === 'BIND' ? 'WALLET_PERMANENTLY_BOUND' : 'PROFILE_UPDATED',
     entityType: 'USER',
     entityId: updated.id,
-    summary: input.stellarPublicKey
-      ? `Updated profile & bound Stellar wallet ${input.stellarPublicKey.slice(0, 6)}...`
-      : input.stellarPublicKey === null
-        ? `Disconnected linked Stellar wallet (${updated.email})`
+    summary:
+      walletDecision.action === 'BIND'
+        ? `Permanently bound Stellar wallet ${walletDecision.publicKey.slice(0, 6)}...`
         : `Updated Collector profile (${updated.email})`,
   })
 
@@ -413,36 +496,35 @@ export async function submitOwnKyc(
     country?: string
     phoneNumber?: string
     whatsappLink?: string
-    stellarPublicKey?: string
+    stellarPublicKey?: string | null
     kycDocumentUrl: string
     kycSelfieUrl?: string
   }
 ) {
-  if (input.stellarPublicKey) {
-    const existingWallet = await prisma.user.findFirst({
-      where: {
-        stellarPublicKey: input.stellarPublicKey,
-        NOT: { id: userId },
-      },
-      select: { id: true },
-    })
-    if (existingWallet) {
-      throw new AppError(
-        'Stellar public key is already bound to another account',
-        409,
-        'STELLAR_KEY_IN_USE'
-      )
-    }
+  const walletDecision = await resolvePermanentWalletBinding(
+    userId,
+    input.stellarPublicKey
+  )
+
+  const { stellarPublicKey: _ignoredWallet, ...otherFields } = input
+  const data: Prisma.UserUpdateInput = {
+    ...otherFields,
+    kycStatus: 'UNDER_REVIEW',
+    kycRevisionNote: null,
+  }
+  if (walletDecision.action === 'BIND') {
+    data.stellarPublicKey = walletDecision.publicKey
   }
 
-  const updated = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      ...input,
-      kycStatus: 'UNDER_REVIEW',
-      kycRevisionNote: null,
-    },
-  })
+  let updated
+  try {
+    updated = await prisma.user.update({
+      where: { id: userId },
+      data,
+    })
+  } catch (err) {
+    rethrowUniqueWalletConstraint(err)
+  }
 
   await logActivity({
     actorId: updated.id,

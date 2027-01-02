@@ -33,6 +33,16 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   res.status(200).json({ success: true, data: result })
 })
 
+export const freighterChallenge = asyncHandler(async (req: Request, res: Response) => {
+  const result = await authService.createFreighterChallenge(req.body.publicKey)
+  res.status(200).json({ success: true, data: result })
+})
+
+export const freighterVerify = asyncHandler(async (req: Request, res: Response) => {
+  const result = await authService.verifyFreighterChallenge(req.body)
+  res.status(200).json({ success: true, data: result })
+})
+
 export const getMe = asyncHandler(async (req: Request, res: Response) => {
   const profile = await authService.getCurrentUserProfile(req.user!.sub)
   res.status(200).json({ success: true, data: profile })

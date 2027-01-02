@@ -6,7 +6,9 @@ import test, { after } from 'node:test'
 
 process.env.NODE_ENV = 'test'
 
+import { Keypair } from '@stellar/stellar-sdk'
 import { createApp } from '../app'
+import { buildSep53MessageDigest } from '../services/auth.service'
 import {
   filterOwnershipHistoryBeforeOrder,
   reconcileOrderFinancials,
@@ -1272,6 +1274,186 @@ test('Backoffice user, collector, overview, provenance & buyer endpoints expose 
       assert.ok((found._count?.ownedArtworks ?? 0) >= 1, `Expected ownedArtworks >= 1 for ${seedEmail}`)
     }
   } finally {
+    await srv.close()
+  }
+})
+
+test('Permanent 1-to-1 wallet binding blocks disconnect/overwrite & Freighter challenge/verify enforces SEP-53 signatures', async () => {
+  const srv = await startTestServer()
+  const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`
+  const emailA = `freighter_qa_a_${suffix}@toveheritage.org`
+  const emailB = `freighter_qa_b_${suffix}@toveheritage.org`
+  const kpA = Keypair.random()
+  const kpB = Keypair.random()
+  const unboundKp = Keypair.random()
+
+  let userAId = ''
+  let userBId = ''
+
+  try {
+    const [userA, userB] = await Promise.all([
+      prisma.user.create({
+        data: {
+          email: emailA,
+          emailVerified: true,
+          username: `fqa_a_${suffix}`,
+          fullName: `fqa_a_${suffix}`,
+          passwordHash: '$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdu',
+          role: 'COLLECTOR',
+          kycStatus: 'VERIFIED',
+          stellarPublicKey: null,
+        },
+      }),
+      prisma.user.create({
+        data: {
+          email: emailB,
+          emailVerified: true,
+          username: `fqa_b_${suffix}`,
+          fullName: `fqa_b_${suffix}`,
+          passwordHash: '$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdu',
+          role: 'COLLECTOR',
+          kycStatus: 'VERIFIED',
+          stellarPublicKey: null,
+        },
+      }),
+    ])
+    userAId = userA.id
+    userBId = userB.id
+
+    const tokenA = signAccessToken({ sub: userA.id, email: userA.email, role: 'COLLECTOR' })
+    const tokenB = signAccessToken({ sub: userB.id, email: userB.email, role: 'COLLECTOR' })
+
+    // 1. Unbound Freighter key cannot sign in
+    const unboundChallengeRes = await fetch(`${srv.baseUrl}/api/auth/freighter/challenge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ publicKey: unboundKp.publicKey() }),
+    })
+    assert.equal(unboundChallengeRes.status, 404)
+
+    // 2. First permanent bind succeeds (lowercase normalized to uppercase)
+    const bindARes = await fetch(`${srv.baseUrl}/api/users/me/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ stellarPublicKey: kpA.publicKey().toLowerCase() }),
+    })
+    assert.equal(bindARes.status, 200)
+    const bindABody = (await bindARes.json()) as { data: { stellarPublicKey: string } }
+    assert.equal(bindABody.data.stellarPublicKey, kpA.publicKey())
+
+    // 3. Re-binding identical key is idempotent (200)
+    const sameBindRes = await fetch(`${srv.baseUrl}/api/users/me/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ stellarPublicKey: kpA.publicKey() }),
+    })
+    assert.equal(sameBindRes.status, 200)
+
+    // 4. Changing bound wallet to different key fails (409)
+    const changeBindRes = await fetch(`${srv.baseUrl}/api/users/me/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ stellarPublicKey: kpB.publicKey() }),
+    })
+    assert.equal(changeBindRes.status, 409)
+
+    // 5. Disconnecting bound wallet via null or "" fails with 403 Forbidden
+    for (const badVal of [null, '']) {
+      const disconnectRes = await fetch(`${srv.baseUrl}/api/users/me/profile`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${tokenA}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ stellarPublicKey: badVal }),
+      })
+      assert.equal(disconnectRes.status, 403)
+    }
+
+    // 6. Binding Account A's wallet onto Account B fails with 409 Conflict (1-to-1)
+    const stealRes = await fetch(`${srv.baseUrl}/api/users/me/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${tokenB}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ stellarPublicKey: kpA.publicKey() }),
+    })
+    assert.equal(stealRes.status, 409)
+
+    // 7. Freighter challenge + wrong signature fails (401) and burns nonce
+    const ch1Res = await fetch(`${srv.baseUrl}/api/auth/freighter/challenge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ publicKey: kpA.publicKey() }),
+    })
+    assert.equal(ch1Res.status, 200)
+    const ch1 = (await ch1Res.json()) as { data: { nonce: string; message: string } }
+    const wrongSig = Buffer.from(kpB.sign(buildSep53MessageDigest(ch1.data.message))).toString('base64')
+    const badVerifyRes = await fetch(`${srv.baseUrl}/api/auth/freighter/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        publicKey: kpA.publicKey(),
+        nonce: ch1.data.nonce,
+        signature: wrongSig,
+      }),
+    })
+    assert.equal(badVerifyRes.status, 401)
+
+    // 8. Valid SEP-53 Freighter signature returns JWT + user and burns nonce against replay
+    const ch2Res = await fetch(`${srv.baseUrl}/api/auth/freighter/challenge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ publicKey: kpA.publicKey() }),
+    })
+    assert.equal(ch2Res.status, 200)
+    const ch2 = (await ch2Res.json()) as { data: { nonce: string; message: string } }
+    const validSig = Buffer.from(kpA.sign(buildSep53MessageDigest(ch2.data.message))).toString('base64')
+    const goodVerifyRes = await fetch(`${srv.baseUrl}/api/auth/freighter/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        publicKey: kpA.publicKey(),
+        nonce: ch2.data.nonce,
+        signature: validSig,
+      }),
+    })
+    assert.equal(goodVerifyRes.status, 200)
+    const goodBody = (await goodVerifyRes.json()) as {
+      data: { token: string; user: { id: string; stellarPublicKey: string; passwordHash?: unknown } }
+    }
+    assert.ok(goodBody.data.token.length > 20)
+    assert.equal(goodBody.data.user.id, userAId)
+    assert.equal(goodBody.data.user.stellarPublicKey, kpA.publicKey())
+    assert.equal('passwordHash' in goodBody.data.user, false)
+
+    // Replay same nonce must fail (401)
+    const replayRes = await fetch(`${srv.baseUrl}/api/auth/freighter/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        publicKey: kpA.publicKey(),
+        nonce: ch2.data.nonce,
+        signature: validSig,
+      }),
+    })
+    assert.equal(replayRes.status, 401)
+  } finally {
+    await prisma.user
+      .deleteMany({
+        where: { id: { in: [userAId, userBId].filter(Boolean) } },
+      })
+      .catch(() => {})
     await srv.close()
   }
 })

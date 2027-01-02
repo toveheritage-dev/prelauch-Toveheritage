@@ -5,6 +5,8 @@ import { authenticate, optionalAuthenticate } from '../middlewares/auth.middlewa
 import { validate } from '../middlewares/validate.middleware'
 import {
   checkUsernameQuerySchema,
+  freighterChallengeSchema,
+  freighterVerifySchema,
   loginSchema,
   registerSchema,
   resendVerificationCodeSchema,
@@ -32,6 +34,16 @@ router.post(
   authController.resendVerificationCode
 )
 router.post('/login', validate({ body: loginSchema }), authController.login)
+router.post(
+  '/freighter/challenge',
+  validate({ body: freighterChallengeSchema }),
+  authController.freighterChallenge
+)
+router.post(
+  '/freighter/verify',
+  validate({ body: freighterVerifySchema }),
+  authController.freighterVerify
+)
 router.get('/me', authenticate, authController.getMe)
 router.post(
   '/password',

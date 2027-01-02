@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
-  Plus,
   RefreshCw,
   Send,
   Wallet,
@@ -20,6 +19,7 @@ import type { StellarTxStage } from '../features/wallet/StellarWalletContextObje
 import { buildStellarExpertTxUrl } from '../features/wallet/stellarConfig'
 import type { ApiPortfolioResponse } from '../types/api'
 import { formatShortDate, shortenStellarKey } from '../utils/media'
+import ConfirmPermanentBindModal from './ConfirmPermanentBindModal'
 
 type WalletCategoryFilter =
   | 'ALL'
@@ -70,8 +70,6 @@ interface VaultWalletViewProps {
   userId?: string
   copiedKey: string | null
   onCopyText: (key: string, value: string) => void
-  updatingWalletBinding: boolean
-  onConnectAndBind: () => Promise<void>
   onReload: () => Promise<void> | void
 }
 
@@ -160,8 +158,6 @@ export default function VaultWalletView({
   userId,
   copiedKey,
   onCopyText,
-  updatingWalletBinding,
-  onConnectAndBind,
   onReload,
 }: VaultWalletViewProps) {
   const { theme } = useTheme()
@@ -170,19 +166,61 @@ export default function VaultWalletView({
   const {
     connected: walletConnected,
     linkedAddress,
+    freighterMismatch,
     isWrongNetwork,
     xlmBalance,
     balanceLoading,
     accountNeedsFunding,
     connecting: walletConnecting,
     stellarConfig,
-    disconnectWallet,
+    connectWallet,
+    bindPermanentWallet,
     refreshBalance,
     fundWithFriendbot,
     sendEscrowPayment,
   } = useStellarWallet()
 
   const activeWalletKey = linkedAddress
+  const [pendingBindAddress, setPendingBindAddress] = useState<string | null>(null)
+  const [bindConfirmOpen, setBindConfirmOpen] = useState(false)
+  const [bindBusy, setBindBusy] = useState(false)
+  const [bindError, setBindError] = useState<string | null>(null)
+  const [connectError, setConnectError] = useState<string | null>(null)
+
+  const handleOpenBindConfirm = async () => {
+    setConnectError(null)
+    setBindError(null)
+    try {
+      const detectedAddr = await connectWallet()
+      if (!detectedAddr) {
+        throw new Error('Freighter did not return a public key.')
+      }
+      setPendingBindAddress(detectedAddr)
+      setBindConfirmOpen(true)
+    } catch (err) {
+      setConnectError(
+        err instanceof Error ? err.message : 'Unable to connect Freighter Wallet.'
+      )
+    }
+  }
+
+  const handleConfirmBindWallet = async () => {
+    if (!pendingBindAddress || bindBusy) return
+    setBindError(null)
+    setBindBusy(true)
+    try {
+      await bindPermanentWallet(pendingBindAddress)
+      setBindConfirmOpen(false)
+      setPendingBindAddress(null)
+      onReload()
+    } catch (err) {
+      setBindError(
+        err instanceof Error ? err.message : 'Unable to bind Stellar wallet.'
+      )
+    } finally {
+      setBindBusy(false)
+    }
+  }
   const networkDisplayName =
     stellarConfig.network === 'PUBLIC' ? 'Stellar Mainnet' : 'Stellar Testnet'
 
@@ -748,21 +786,6 @@ export default function VaultWalletView({
 
             <button
               type="button"
-              disabled={updatingWalletBinding || walletConnecting}
-              onClick={() => void onConnectAndBind()}
-              aria-label="Add or switch Stellar wallet"
-              title="Add or switch Freighter wallet"
-              className={`rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
-                isLight
-                  ? 'text-[#0B0B0B]/45 hover:text-[#0B0B0B]'
-                  : 'text-white/45 hover:text-white'
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
               onClick={() => setWalletDropdownOpen((prev) => !prev)}
               aria-label="Toggle Stellar network details"
               aria-expanded={walletDropdownOpen}
@@ -781,19 +804,21 @@ export default function VaultWalletView({
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={updatingWalletBinding || walletConnecting}
-          onClick={() => void onConnectAndBind()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[6px] bg-white text-[#0B0B0B] text-[12px] font-medium hover:opacity-90 transition-opacity cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
-        >
-          <Wallet className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {updatingWalletBinding || walletConnecting
-              ? 'Connecting Freighter...'
-              : 'Connect Stellar Wallet (Freighter)'}
-          </span>
-        </button>
+        {!activeWalletKey && (
+          <button
+            type="button"
+            disabled={walletConnecting}
+            onClick={() => void handleOpenBindConfirm()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[6px] bg-white text-[#0B0B0B] text-[12px] font-medium hover:opacity-90 transition-opacity cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
+          >
+            <Wallet className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {walletConnecting
+                ? 'Connecting Freighter...'
+                : 'Connect Stellar Wallet (Freighter)'}
+            </span>
+          </button>
+        )}
 
         {/* Dropdown Details for Stellar Network & Disconnect */}
         {walletDropdownOpen && (
@@ -849,6 +874,12 @@ export default function VaultWalletView({
             </div>
 
             {friendbotError && <p className="text-[11px] text-red-400">{friendbotError}</p>}
+            {freighterMismatch && activeWalletKey && (
+              <p className="text-[11px] text-amber-400 leading-relaxed">
+                Freighter extension is currently on a different account. Switch Freighter back to{' '}
+                <span className="font-mono">{shortenStellarKey(activeWalletKey)}</span> before signing.
+              </p>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {walletConnected && accountNeedsFunding && stellarConfig.network !== 'PUBLIC' && (
@@ -883,27 +914,30 @@ export default function VaultWalletView({
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
-
-              {activeWalletKey && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void disconnectWallet().then(() => onReload())
-                    setWalletDropdownOpen(false)
-                  }}
-                  className={`ml-auto rounded-lg border px-3 py-1.5 text-[11px] transition-colors cursor-pointer ${
-                    isLight
-                      ? 'border-[#0B0B0B]/20 text-[#0B0B0B]/65 hover:text-[#0B0B0B] hover:border-[#0B0B0B]/45'
-                      : 'border-white/[0.14] text-white/60 hover:text-white hover:border-white/35'
-                  }`}
-                >
-                  Disconnect
-                </button>
-              )}
             </div>
           </div>
         )}
       </div>
+
+      {connectError && !activeWalletKey && (
+        <p role="alert" className="-mt-2 mb-4 text-[11.5px] text-red-400">
+          {connectError}
+        </p>
+      )}
+
+      <ConfirmPermanentBindModal
+        isOpen={bindConfirmOpen}
+        pendingAddress={pendingBindAddress}
+        busy={bindBusy}
+        error={bindError}
+        onCancel={() => {
+          if (bindBusy) return
+          setBindConfirmOpen(false)
+          setPendingBindAddress(null)
+          setBindError(null)
+        }}
+        onConfirm={handleConfirmBindWallet}
+      />
 
       {/* 3. Asymmetric 2-Column Metric Cards Row (Identical interior surface to outer canvas) */}
       <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-5 mb-5">
@@ -1423,16 +1457,20 @@ export default function VaultWalletView({
                   }`}
                 >
                   <p className={`text-xs ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
-                    Connect Freighter first to sign and broadcast an XLM transfer.
+                    {activeWalletKey
+                      ? `Ensure Freighter is unlocked on your bound wallet (${shortenStellarKey(activeWalletKey)}) to sign this XLM transfer.`
+                      : 'Connect Freighter first to bind a Stellar wallet and sign an XLM transfer.'}
                   </p>
-                  <button
-                    type="button"
-                    disabled={walletConnecting}
-                    onClick={() => void onConnectAndBind()}
-                    className="rounded-lg bg-white text-[#0B0B0B] px-3 py-1.5 text-[11px] font-medium shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
-                  >
-                    Connect
-                  </button>
+                  {!activeWalletKey && (
+                    <button
+                      type="button"
+                      disabled={walletConnecting}
+                      onClick={() => void handleOpenBindConfirm()}
+                      className="rounded-lg bg-white text-[#0B0B0B] px-3 py-1.5 text-[11px] font-medium shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
+                    >
+                      Connect
+                    </button>
+                  )}
                 </div>
               )}
 

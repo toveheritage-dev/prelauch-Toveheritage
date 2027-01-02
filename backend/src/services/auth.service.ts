@@ -1,4 +1,6 @@
+import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { AppError } from '../utils/AppError'
 import { signAccessToken } from '../utils/jwt'
 import { prisma } from '../utils/prisma'
@@ -7,6 +9,44 @@ import { logActivityAsync } from './audit.service'
 import { issueEmailOtp, verifyAndConsumeEmailOtp } from './otp.service'
 
 const USERNAME_FORMAT_REGEX = /^[a-z0-9._-]{3,30}$/
+const FREIGHTER_CHALLENGE_TTL_MS = 5 * 60 * 1000
+const SEP53_MESSAGE_PREFIX = Buffer.from('Stellar Signed Message:\n', 'utf8')
+
+interface FreighterChallengeRecord {
+  publicKey: string
+  message: string
+  expiresAt: number
+}
+
+const freighterChallengeStore = new Map<string, FreighterChallengeRecord>()
+
+function pruneExpiredFreighterChallenges(now = Date.now()) {
+  for (const [key, entry] of freighterChallengeStore.entries()) {
+    if (entry.expiresAt <= now) {
+      freighterChallengeStore.delete(key)
+    }
+  }
+}
+
+function decodeStellarSignatureBytes(rawSignature: string): Buffer | null {
+  const clean = rawSignature.trim()
+  if (!clean) return null
+
+  if (/^[0-9a-fA-F]{128}$/.test(clean)) {
+    const hexBuf = Buffer.from(clean, 'hex')
+    return hexBuf.length === 64 ? hexBuf : null
+  }
+
+  const b64Buf = Buffer.from(clean, 'base64')
+  return b64Buf.length === 64 ? b64Buf : null
+}
+
+/** Computes the SEP-53 SHA-256 digest expected from Freighter `signMessage`. */
+export function buildSep53MessageDigest(message: string): Buffer {
+  return createHash('sha256')
+    .update(Buffer.concat([SEP53_MESSAGE_PREFIX, Buffer.from(message, 'utf8')]))
+    .digest()
+}
 
 export async function checkUsernameAvailability(
   rawUsername: string,
@@ -258,6 +298,140 @@ export async function loginUser(input: { email: string; password: string }) {
     entityType: 'USER',
     entityId: user.id,
     summary: `Authenticated session started for ${user.email}`,
+  })
+
+  return {
+    user: sanitizeUser(user),
+    token,
+  }
+}
+
+export async function createFreighterChallenge(rawPublicKey: string) {
+  const publicKey = rawPublicKey.trim().toUpperCase()
+  if (!StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new AppError(
+      'Invalid Stellar public key format (expected G... 56 chars)',
+      400,
+      'INVALID_STELLAR_KEY'
+    )
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { stellarPublicKey: publicKey },
+    select: {
+      id: true,
+      emailVerified: true,
+    },
+  })
+
+  if (!user) {
+    throw new AppError(
+      'No account is bound to this Stellar wallet. Please sign in with email and bind your wallet in My Account first.',
+      404,
+      'WALLET_NOT_BOUND'
+    )
+  }
+
+  if (!user.emailVerified) {
+    throw new AppError(
+      'Please verify your account email before signing in with Freighter.',
+      403,
+      'EMAIL_NOT_VERIFIED'
+    )
+  }
+
+  pruneExpiredFreighterChallenges()
+
+  const nonce = randomBytes(32).toString('hex')
+  const issuedAt = new Date().toISOString()
+  const message = `Sign in to Tove Heritage\nWallet: ${publicKey}\nNonce: ${nonce}\nIssued At: ${issuedAt}`
+
+  freighterChallengeStore.set(nonce, {
+    publicKey,
+    message,
+    expiresAt: Date.now() + FREIGHTER_CHALLENGE_TTL_MS,
+  })
+
+  return {
+    nonce,
+    message,
+  }
+}
+
+export async function verifyFreighterChallenge(input: {
+  publicKey: string
+  nonce: string
+  signature: string
+}) {
+  const publicKey = input.publicKey.trim().toUpperCase()
+  const nonce = input.nonce.trim().toLowerCase()
+
+  pruneExpiredFreighterChallenges()
+
+  const entry = freighterChallengeStore.get(nonce)
+  // Consume single-use challenge immediately regardless of verification outcome
+  freighterChallengeStore.delete(nonce)
+
+  if (!entry || entry.publicKey !== publicKey || entry.expiresAt <= Date.now()) {
+    throw new AppError(
+      'Freighter login challenge has expired or is invalid. Please try again.',
+      401,
+      'CHALLENGE_EXPIRED'
+    )
+  }
+
+  const sigBytes = decodeStellarSignatureBytes(input.signature)
+  if (!sigBytes) {
+    throw new AppError('Invalid cryptographic signature format.', 401, 'INVALID_SIGNATURE')
+  }
+
+  let signatureValid = false
+  try {
+    const keypair = Keypair.fromPublicKey(publicKey)
+    const digest = buildSep53MessageDigest(entry.message)
+    signatureValid = keypair.verify(digest, sigBytes)
+  } catch {
+    signatureValid = false
+  }
+
+  if (!signatureValid) {
+    throw new AppError('Freighter signature verification failed.', 401, 'INVALID_SIGNATURE')
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { stellarPublicKey: publicKey },
+  })
+
+  if (!user) {
+    throw new AppError(
+      'No account is bound to this Stellar wallet. Please sign in with email and bind your wallet in My Account first.',
+      404,
+      'WALLET_NOT_BOUND'
+    )
+  }
+
+  if (!user.emailVerified) {
+    throw new AppError(
+      'Please verify your account email before signing in with Freighter.',
+      403,
+      'EMAIL_NOT_VERIFIED'
+    )
+  }
+
+  const token = signAccessToken({
+    sub: user.id,
+    email: user.email,
+    role: user.role,
+  })
+
+  logActivityAsync({
+    actorId: user.id,
+    actorRole: user.role,
+    actorName: user.username || user.fullName,
+    action: 'USER_LOGIN_FREIGHTER',
+    entityType: 'USER',
+    entityId: user.id,
+    summary: `Authenticated session started via Freighter (${publicKey.slice(0, 6)}...${publicKey.slice(-4)})`,
   })
 
   return {

@@ -60,6 +60,24 @@ export const authApi = {
   login: (payload: { email: string; password: string }) =>
     api.post<ApiAuthPayload>('/auth/login', payload, { skipAuth: true }),
 
+  freighterChallenge: (payload: { publicKey: string }) =>
+    api.post<{ nonce: string; message: string }>(
+      '/auth/freighter/challenge',
+      payload,
+      { skipAuth: true }
+    ),
+
+  freighterVerify: (payload: {
+    publicKey: string
+    nonce: string
+    signature: string
+  }) =>
+    api.post<{ user: ApiUser; token: string }>(
+      '/auth/freighter/verify',
+      payload,
+      { skipAuth: true }
+    ),
+
   getMe: () => api.get<ApiUser>('/auth/me'),
 
   changePassword: (payload: {

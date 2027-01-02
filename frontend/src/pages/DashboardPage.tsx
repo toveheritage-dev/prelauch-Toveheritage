@@ -52,7 +52,6 @@ import {
 import {
   portfolioApi,
   quotationsApi,
-  usersApi,
 } from '../services/heritageApi'
 import type {
   ApiArtwork,
@@ -184,15 +183,13 @@ function formatHoldingPeriod(avgDays: number | null): string {
 }
 
 export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPageProps) {
-  const { user, setUser, logout } = useAuth()
+  const { user, logout } = useAuth()
   const { theme } = useTheme()
   const {
     connected: walletConnected,
     linkedAddress,
     xlmBalance,
     stellarConfig,
-    connectWallet,
-    disconnectWallet,
     authorizeCertificateTrustline,
     prefetchCheckoutParams,
   } = useStellarWallet()
@@ -290,6 +287,16 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   )
   const galleryFilterRowRef = useRef<HTMLDivElement | null>(null)
   const [expandedProvenanceId, setExpandedProvenanceId] = useState<string | null>(null)
+  const [expandedListIds, setExpandedListIds] = useState<Set<string>>(() => new Set())
+
+  const toggleListRowExpanded = (workId: string) => {
+    setExpandedListIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(workId)) next.delete(workId)
+      else next.add(workId)
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!openGalleryMenu) return
@@ -334,8 +341,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
   const [trustlineBusyId, setTrustlineBusyId] = useState<string | null>(null)
   const [askBusyId, setAskBusyId] = useState<string | null>(null)
 
-  const [updatingWalletBinding, setUpdatingWalletBinding] = useState(false)
-
   const userId = user?.id
 
   const applyDashboardSnapshot = useCallback(
@@ -372,34 +377,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
     },
     [userId, applyDashboardSnapshot]
   )
-
-  const handleConnectAndSaveFreighterWallet = async () => {
-    setUpdatingWalletBinding(true)
-    setApiError(null)
-    setActionNotice(null)
-    try {
-      const connectedAddress = await connectWallet()
-      if (!connectedAddress) {
-        throw new Error('Freighter did not return a public key.')
-      }
-      const updated = await usersApi.updateProfile({
-        stellarPublicKey: connectedAddress,
-      })
-      setUser(updated)
-      setActionNotice(
-        `Stellar Testnet wallet bound & saved (${shortenStellarKey(connectedAddress)}).`
-      )
-      if (userId) {
-        await loadDashboardData(true)
-      }
-    } catch (err) {
-      setApiError(
-        err instanceof Error ? err.message : 'Failed to bind Freighter wallet to Wallet vault'
-      )
-    } finally {
-      setUpdatingWalletBinding(false)
-    }
-  }
 
   useEffect(() => {
     if (!userId) return
@@ -1363,14 +1340,353 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     Browse Public Exhibitions
                   </Link>
                 </div>
-              ) : (
+              ) : viewMode === 'list' ? (
                 <div
-                  className={
-                    viewMode === 'grid'
-                      ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6'
-                      : 'space-y-4'
-                  }
+                  className={`border divide-y rounded-none ${
+                    theme === 'light'
+                      ? 'border-[#0B0B0B]/10 divide-[#0B0B0B]/10'
+                      : 'border-white/[0.08] divide-white/[0.08]'
+                  }`}
                 >
+                  {filteredArtworks.map((work) => {
+                    const isListExpanded = expandedListIds.has(work.id)
+                    const isProvenanceExpanded = expandedProvenanceId === work.id
+                    const ownershipBadgeText =
+                      work.ownershipBadge ||
+                      (work.isLockedForTransaction
+                        ? 'OWNED · IN SETTLEMENT'
+                        : 'OWNED · CERTIFICATE VERIFIED')
+                    const certStatus =
+                      work.certificateStatus || work.certificate?.status || 'VERIFIED'
+                    const isCertPending =
+                      certStatus === 'PENDING_ISSUANCE' || certStatus === 'PROCESSING'
+                    const canShowQuotationBtn =
+                      canCreateQuotation && !work.isLockedForTransaction
+                    const acquiredDateLabel = formatShortDate(
+                      work.acquisitionDate ||
+                        work.certificate?.ownershipTransferDate ||
+                        work.updatedAt
+                    )
+
+                    return (
+                      <div key={work.id} className="w-full">
+                        <button
+                          type="button"
+                          aria-expanded={isListExpanded}
+                          onClick={() => toggleListRowExpanded(work.id)}
+                          className={`w-full min-h-[46px] py-1.5 px-3 sm:px-4 flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                            theme === 'light'
+                              ? 'hover:bg-black/[0.03]'
+                              : 'hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          <img
+                            src={resolveMediaUrl(work.imageUrl)}
+                            alt={work.title}
+                            loading="eager"
+                            decoding="async"
+                            className={`w-8 h-8 object-cover rounded-none shrink-0 border ${
+                              theme === 'light'
+                                ? 'border-[#0B0B0B]/15 bg-[#F0F0EC]'
+                                : 'border-white/[0.12] bg-[#141414]'
+                            }`}
+                          />
+
+                          <div className="flex-1 min-w-0 flex items-center justify-between gap-3 h-4 leading-4">
+                            <div className="flex-1 min-w-0 flex items-center gap-1.5 leading-4 overflow-hidden">
+                              <span
+                                className={`text-[13px] font-medium leading-4 truncate ${
+                                  theme === 'light' ? 'text-[#0B0B0B]' : 'text-white'
+                                }`}
+                              >
+                                {work.title}
+                              </span>
+                              <span
+                                className={`text-[12px] leading-4 shrink-0 tabular-nums ${
+                                  theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/45'
+                                }`}
+                              >
+                                {work.year}
+                              </span>
+                              {work.artist?.name && (
+                                <>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`hidden sm:inline text-[12px] leading-4 shrink-0 ${
+                                      theme === 'light' ? 'text-[#0B0B0B]/30' : 'text-white/30'
+                                    }`}
+                                  >
+                                    ·
+                                  </span>
+                                  <span
+                                    className={`hidden sm:inline text-[12px] leading-4 truncate ${
+                                      theme === 'light' ? 'text-[#0B0B0B]/55' : 'text-white/55'
+                                    }`}
+                                  >
+                                    {work.artist.name}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <div className="shrink-0 flex items-center gap-3 leading-4">
+                              <span
+                                className={`h-4 px-2 inline-flex items-center rounded-none border text-[10px] font-medium leading-none tracking-wider uppercase whitespace-nowrap ${
+                                  work.isLockedForTransaction
+                                    ? theme === 'light'
+                                      ? 'border-amber-600/35 bg-amber-500/10 text-amber-700'
+                                      : 'border-amber-500/30 bg-amber-950/40 text-amber-400/90'
+                                    : work.askStatus === 'ACTIVE'
+                                      ? theme === 'light'
+                                        ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700'
+                                        : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-400/90'
+                                      : theme === 'light'
+                                        ? 'border-[#0B0B0B]/15 text-[#0B0B0B]/55'
+                                        : 'border-white/[0.14] text-white/55'
+                                }`}
+                              >
+                                {work.isLockedForTransaction ? 'SETTLEMENT' : work.askStatus}
+                              </span>
+
+                              <span
+                                className={`hidden md:inline font-mono text-[11px] leading-4 whitespace-nowrap ${
+                                  theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/40'
+                                }`}
+                              >
+                                {work.certificate?.certificateId || acquiredDateLabel}
+                              </span>
+
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                                  theme === 'light' ? 'text-[#0B0B0B]/45' : 'text-white/40'
+                                } ${isListExpanded ? 'rotate-180' : ''}`}
+                              />
+                            </div>
+                          </div>
+                        </button>
+
+                        {isListExpanded && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={`px-3 sm:px-4 py-4 border-t space-y-4 ${
+                              theme === 'light'
+                                ? 'border-[#0B0B0B]/10 bg-[#F4F4F0]/55'
+                                : 'border-white/[0.06] bg-white/[0.015]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-none border text-[9px] font-medium tracking-[0.08em] uppercase whitespace-nowrap ${
+                                    work.isLockedForTransaction
+                                      ? 'border-amber-500/25 bg-amber-950/40 text-amber-400/90'
+                                      : 'border-emerald-500/25 bg-emerald-950/40 text-emerald-400/90'
+                                  }`}
+                                >
+                                  {ownershipBadgeText}
+                                </span>
+                                {isCertPending && (
+                                  <span
+                                    style={{
+                                      border: '1px solid var(--mv-border)',
+                                      color: 'var(--mv-fg-muted)',
+                                    }}
+                                    className="inline-block px-2 py-0.5 rounded-none text-[9px] font-medium tracking-[0.08em] uppercase"
+                                  >
+                                    CERTIFICATE PENDING
+                                  </span>
+                                )}
+                              </div>
+
+                              <Link
+                                to={`/artworks/${work.id}`}
+                                onMouseEnter={() => prefetchArtwork(work.id)}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ color: 'var(--mv-fg-muted)' }}
+                                className="text-[11px] hover:underline underline-offset-4 whitespace-nowrap"
+                              >
+                                View Artwork Page →
+                              </Link>
+                            </div>
+
+                            <div
+                              className={`grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch pt-3 border-t ${
+                                theme === 'light' ? 'border-[#0B0B0B]/10' : 'border-white/[0.06]'
+                              }`}
+                            >
+                              <div className="grid grid-cols-2 gap-3 md:col-span-2">
+                                <div>
+                                  <span
+                                    style={{ color: 'var(--mv-fg-micro)' }}
+                                    className="block text-[10px] font-normal"
+                                  >
+                                    Certificate (SEP-41)
+                                  </span>
+                                  <span
+                                    style={{ color: 'var(--mv-fg-meta)' }}
+                                    className="font-mono text-[11px] mt-1 block truncate"
+                                  >
+                                    {work.certificate?.certificateId || 'Pending'}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span
+                                    style={{ color: 'var(--mv-fg-micro)' }}
+                                    className="block text-[10px] font-normal"
+                                  >
+                                    Acquired Date
+                                  </span>
+                                  <span
+                                    style={{ color: 'var(--mv-fg-meta)' }}
+                                    className="text-[11px] mt-1 block"
+                                  >
+                                    {acquiredDateLabel}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div
+                                style={{
+                                  backgroundColor: 'var(--mv-bg)',
+                                  border: '1px solid var(--mv-border-card)',
+                                }}
+                                className="rounded-none px-3 py-2 flex items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <span
+                                    style={{ color: 'var(--mv-fg-muted)' }}
+                                    className="text-[8.5px] uppercase tracking-[0.07em] leading-tight block"
+                                  >
+                                    SECONDARY ASK INQUIRY
+                                  </span>
+                                  <span
+                                    style={{ color: 'var(--mv-fg)' }}
+                                    className="text-[11px] font-medium mt-0.5 block"
+                                  >
+                                    {work.askStatus}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={work.isLockedForTransaction || askBusyId === work.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void handleToggleAsk(work)
+                                  }}
+                                  className={`rounded-none px-3 py-1.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    work.askStatus === 'ACTIVE'
+                                      ? 'th-mv-btn-solid'
+                                      : 'th-mv-btn-outline'
+                                  }`}
+                                >
+                                  {work.isLockedForTransaction ? (
+                                    <span className="inline-flex items-center gap-1">
+                                      <Lock className="w-3 h-3" />
+                                      Locked
+                                    </span>
+                                  ) : work.askStatus === 'ACTIVE' ? (
+                                    'SET INACTIVE'
+                                  ) : (
+                                    'SET ACTIVE'
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {work.certificate && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCertPreviewWork(work)
+                                  }}
+                                  className="th-mv-btn-solid rounded-none h-9 px-4 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+                                >
+                                  <Award className="w-3 h-3 shrink-0" />
+                                  <span>Certificate &amp; Download</span>
+                                </button>
+                              )}
+                              {canShowQuotationBtn && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setFlowModalState({
+                                      isOpen: true,
+                                      initialArtwork: work,
+                                      initialQuotation: null,
+                                      initialMode: 'create',
+                                    })
+                                  }}
+                                  className="th-mv-btn-outline rounded-none h-9 px-4 text-[10.5px] cursor-pointer whitespace-nowrap"
+                                >
+                                  Create Quotation
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setExpandedProvenanceId(
+                                    isProvenanceExpanded ? null : work.id
+                                  )
+                                }}
+                                className="th-mv-btn-outline rounded-none h-9 px-4 text-[10.5px] cursor-pointer whitespace-nowrap"
+                              >
+                                {isProvenanceExpanded ? 'Hide Provenance' : 'Provenance'}
+                              </button>
+                            </div>
+
+                            {isProvenanceExpanded && work.maskedProvenance && (
+                              <div
+                                style={{
+                                  backgroundColor: 'var(--mv-bg)',
+                                  border: '1px solid var(--mv-border-card)',
+                                }}
+                                className="rounded-none p-3.5 space-y-2 text-[11px]"
+                              >
+                                <p
+                                  style={{ color: 'var(--mv-fg-micro)' }}
+                                  className="text-[9.5px] uppercase tracking-[0.12em] font-normal"
+                                >
+                                  OWNERSHIP HISTORY TIMELINE
+                                </p>
+                                {work.maskedProvenance.map((node, i) => (
+                                  <div
+                                    key={`${work.id}-list-prov-${i}`}
+                                    style={{ borderBottom: '1px solid var(--mv-line)' }}
+                                    className="flex justify-between pb-1.5 last:border-b-0"
+                                  >
+                                    <div>
+                                      <span style={{ color: 'var(--mv-fg)' }} className="block">
+                                        {node.label}
+                                      </span>
+                                      <span
+                                        style={{ color: 'var(--mv-fg-sub)' }}
+                                        className="text-[10px]"
+                                      >
+                                        {node.sublabel}
+                                      </span>
+                                    </div>
+                                    <span
+                                      style={{ color: 'var(--mv-fg-muted)' }}
+                                      className="font-mono"
+                                    >
+                                      {formatShortDate(node.timestamp)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                   {filteredArtworks.map((work) => {
                     const isProvenanceExpanded = expandedProvenanceId === work.id
                     const ownershipBadgeText =
@@ -1387,13 +1703,9 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                     return (
                       <div
                         key={work.id}
-                        className={`th-mv-card rounded-none p-4 flex ${
-                          viewMode === 'list'
-                            ? 'flex-col md:flex-row gap-5'
-                            : 'flex-col justify-between'
-                        }`}
+                        className="th-mv-card rounded-none p-4 flex flex-col justify-between"
                       >
-                        <div className={viewMode === 'list' ? 'md:w-72 shrink-0' : ''}>
+                        <div>
                           <Link
                             to={`/artworks/${work.id}`}
                             onMouseEnter={() => prefetchArtwork(work.id)}
@@ -1413,7 +1725,7 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
 
                         <div className="flex-1 flex flex-col justify-between min-w-0">
                           <div>
-                            <div className={viewMode === 'list' ? '' : 'mt-4'}>
+                            <div className="mt-4">
                               <div className="flex items-baseline gap-2 min-w-0">
                                 <h3
                                   style={{ color: 'var(--mv-fg)' }}
@@ -1684,8 +1996,6 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
               userId={userId}
               copiedKey={copiedKey}
               onCopyText={handleCopyText}
-              updatingWalletBinding={updatingWalletBinding}
-              onConnectAndBind={handleConnectAndSaveFreighterWallet}
               onReload={() => loadDashboardData(true)}
             />
           )}
@@ -2510,23 +2820,13 @@ export default function DashboardPage({ defaultTab = 'galleries' }: DashboardPag
                 <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#242424] bg-[#161616]">
                   <div className="min-w-0">
                     <span className="block text-[9px] uppercase tracking-[0.14em] text-emerald-400">
-                      {walletConnected ? 'Stellar Wallet Connected' : 'Linked Stellar Wallet'}
+                      {walletConnected ? 'Stellar Wallet Bound' : 'Permanently Bound Wallet'}
                     </span>
                     <span className="block text-[11px] font-mono text-white truncate">
                       {shortenStellarKey(activeWalletKey)}
                       {xlmBalance ? ` · ${xlmBalance} XLM` : ''}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void disconnectWallet()
-                      close()
-                    }}
-                    className="px-2.5 py-1 rounded-lg border border-white/20 text-[10px] text-[#CCCCCC] hover:text-white hover:border-white cursor-pointer shrink-0"
-                  >
-                    Disconnect
-                  </button>
                 </div>
               ) : (
                 <button

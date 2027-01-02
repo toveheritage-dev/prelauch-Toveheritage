@@ -1,5 +1,5 @@
 import { createContext } from 'react'
-import type { ApiPublicStellarConfig } from '../../types/api'
+import type { ApiPublicStellarConfig, ApiUser } from '../../types/api'
 
 export type StellarTxStage = 'SIGNING_FREIGHTER' | 'SUBMITTING_STELLAR'
 
@@ -49,6 +49,7 @@ export interface StellarWalletContextValue {
   connected: boolean
   address: string | null
   linkedAddress: string | null
+  freighterMismatch: boolean
   network: string | null
   networkPassphrase: string | null
   isWrongNetwork: boolean
@@ -61,6 +62,7 @@ export interface StellarWalletContextValue {
   prefetchedFeeStroops: number
   clearWalletError: () => void
   connectWallet: () => Promise<string | null>
+  bindPermanentWallet: (publicKey: string) => Promise<ApiUser>
   disconnectWallet: () => Promise<void>
   refreshBalance: (overrideAddress?: string | null) => Promise<void>
   prefetchCheckoutParams: (overrideAddress?: string | null) => Promise<PrefetchedCheckoutMeta>

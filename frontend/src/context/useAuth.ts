@@ -7,6 +7,7 @@ export interface AuthContextValue {
   loading: boolean
   walletConnected: boolean
   login: (email: string, password: string) => Promise<ApiAuthPayload>
+  loginWithFreighter: (payload: { user: ApiUser; token: string }) => void
   register: (payload: {
     username: string
     email: string

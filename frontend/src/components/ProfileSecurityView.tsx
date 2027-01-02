@@ -15,6 +15,7 @@ import { useStellarWallet } from '../features/wallet/useStellarWallet'
 import { ApiError } from '../services/api'
 import { accountApi, authApi, profileApi } from '../services/heritageApi'
 import type { ApiUser } from '../types/api'
+import ConfirmPermanentBindModal from './ConfirmPermanentBindModal'
 
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/
 
@@ -89,12 +90,11 @@ export default function ProfileSecurityView({
   const { theme } = useTheme()
   const isLight = theme === 'light'
   const {
-    address: freighterAddress,
     linkedAddress,
     connecting: walletConnecting,
     walletError,
     connectWallet,
-    disconnectWallet,
+    bindPermanentWallet,
   } = useStellarWallet()
 
   const walletKeyRef = useRef<string | null>(user?.stellarPublicKey ?? null)
@@ -223,18 +223,24 @@ export default function ProfileSecurityView({
     }
   }
 
-  // Synchronized Wallet state (unified across Sidebar, My Account, and Wallet)
+  // Permanent 1-to-1 Wallet Binding state
   const [localWalletError, setLocalWalletError] = useState<string | null>(null)
-  const [walletDisconnecting, setWalletDisconnecting] = useState(false)
-  const activeWalletKey = linkedAddress || freighterAddress || null
+  const [pendingBindAddress, setPendingBindAddress] = useState<string | null>(null)
+  const [bindConfirmOpen, setBindConfirmOpen] = useState(false)
+  const [bindBusy, setBindBusy] = useState(false)
+  const [bindModalError, setBindModalError] = useState<string | null>(null)
+  const boundWalletAddress = linkedAddress
 
-  const handleWalletConnect = async () => {
+  const handleWalletConnectClick = async () => {
     setLocalWalletError(null)
+    setBindModalError(null)
     try {
-      const nextAddr = await connectWallet()
-      if (nextAddr) {
-        walletKeyRef.current = nextAddr
+      const detectedAddr = await connectWallet()
+      if (!detectedAddr) {
+        throw new Error('Freighter did not return a public key.')
       }
+      setPendingBindAddress(detectedAddr)
+      setBindConfirmOpen(true)
     } catch (err) {
       setLocalWalletError(
         err instanceof Error
@@ -244,21 +250,21 @@ export default function ProfileSecurityView({
     }
   }
 
-  const handleWalletDisconnect = async () => {
-    if (walletDisconnecting) return
-    setLocalWalletError(null)
-    walletKeyRef.current = null
-    setWalletDisconnecting(true)
+  const handleConfirmPermanentBind = async () => {
+    if (!pendingBindAddress || bindBusy) return
+    setBindModalError(null)
+    setBindBusy(true)
     try {
-      await disconnectWallet()
+      const updatedUser = await bindPermanentWallet(pendingBindAddress)
+      walletKeyRef.current = updatedUser.stellarPublicKey ?? pendingBindAddress
+      setBindConfirmOpen(false)
+      setPendingBindAddress(null)
     } catch (err) {
-      setLocalWalletError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to disconnect wallet.'
+      setBindModalError(
+        err instanceof Error ? err.message : 'Unable to bind Stellar wallet.'
       )
     } finally {
-      setWalletDisconnecting(false)
+      setBindBusy(false)
     }
   }
 
@@ -501,7 +507,7 @@ export default function ProfileSecurityView({
   const displayedUsername = trimmedUsername || baseline.username
   const initials = getUsernameInitials(displayedUsername, displayedEmail)
 
-  // Pill button styling for Wallet Connect / Disconnect
+  // Pill button styling for initial Connect Stellar Wallet & Modal Cancel actions
   const OUTLINE_ACTION_BUTTON_CLASS = isLight
     ? 'rounded-full bg-transparent border border-[#0B0B0B]/20 hover:border-[#0B0B0B]/50 hover:text-[#0B0B0B] text-[#0B0B0B]/85 px-5 py-2 text-[12.5px] font-normal transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45'
     : 'rounded-full bg-transparent border border-white/[0.16] hover:border-white/40 hover:text-white text-white/85 px-5 py-2 text-[12.5px] font-normal transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45'
@@ -549,31 +555,20 @@ export default function ProfileSecurityView({
         </h3>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
-          {activeWalletKey ? (
-            <>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
-                />
-                <span
-                  style={{ color: 'var(--mv-fg-key, rgba(255, 255, 255, 0.8))' }}
-                  className="font-mono text-[12.5px] truncate"
-                  title={activeWalletKey}
-                >
-                  {truncateMiddleAddress(activeWalletKey, 6, 4)}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={walletDisconnecting}
-                onClick={() => void handleWalletDisconnect()}
-                className={OUTLINE_ACTION_BUTTON_CLASS}
+          {boundWalletAddress ? (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+              />
+              <span
+                style={{ color: 'var(--mv-fg-key, rgba(255, 255, 255, 0.8))' }}
+                className="font-mono text-[12.5px] truncate"
+                title={boundWalletAddress}
               >
-                {walletDisconnecting ? 'Disconnecting...' : 'Disconnect'}
-              </button>
-            </>
+                {truncateMiddleAddress(boundWalletAddress, 6, 4)}
+              </span>
+            </div>
           ) : (
             <>
               <div className="flex items-center gap-2.5 min-w-0">
@@ -592,7 +587,7 @@ export default function ProfileSecurityView({
 
               <button
                 type="button"
-                onClick={() => void handleWalletConnect()}
+                onClick={() => void handleWalletConnectClick()}
                 disabled={walletConnecting}
                 className={OUTLINE_ACTION_BUTTON_CLASS}
               >
@@ -1232,6 +1227,19 @@ export default function ProfileSecurityView({
           </div>,
           document.body
         )}
+      <ConfirmPermanentBindModal
+        isOpen={bindConfirmOpen}
+        pendingAddress={pendingBindAddress}
+        busy={bindBusy}
+        error={bindModalError}
+        onCancel={() => {
+          if (bindBusy) return
+          setBindConfirmOpen(false)
+          setPendingBindAddress(null)
+          setBindModalError(null)
+        }}
+        onConfirm={handleConfirmPermanentBind}
+      />
     </div>
   )
 }

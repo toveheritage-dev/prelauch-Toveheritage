@@ -1,9 +1,14 @@
+import { StrKey } from '@stellar/stellar-sdk'
 import { z } from 'zod'
 
 export const stellarPublicKeySchema = z
   .string()
   .trim()
-  .regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar public key format (expected G... 56 chars)')
+  .transform((val) => val.toUpperCase())
+  .refine(
+    (val) => StrKey.isValidEd25519PublicKey(val),
+    'Invalid Stellar public key format (expected G... 56 chars)'
+  )
 
 export const usernameValueSchema = z
   .string()
@@ -64,4 +69,21 @@ export const verifyEmailChangeSchema = z.object({
 export const loginSchema = z.object({
   email: z.string().trim().email('Valid email is required').toLowerCase(),
   password: z.string().min(1, 'Password is required'),
+})
+
+export const freighterChallengeSchema = z.object({
+  publicKey: stellarPublicKeySchema,
+})
+
+export const freighterVerifySchema = z.object({
+  publicKey: stellarPublicKeySchema,
+  nonce: z
+    .string()
+    .trim()
+    .regex(/^[a-f0-9]{64}$/i, 'Invalid Freighter challenge nonce'),
+  signature: z
+    .string()
+    .trim()
+    .min(32, 'Cryptographic signature is required')
+    .max(512, 'Invalid cryptographic signature length'),
 })

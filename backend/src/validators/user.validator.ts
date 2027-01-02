@@ -8,7 +8,7 @@ export const updateProfileSchema = z
     country: z.string().trim().min(2).max(80).optional(),
     phoneNumber: z.string().trim().min(5).max(40).optional(),
     whatsappLink: z.string().trim().min(5).max(300).optional(),
-    stellarPublicKey: stellarPublicKeySchema.nullable().optional(),
+    stellarPublicKey: z.union([stellarPublicKeySchema, z.literal(''), z.null()]).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one profile field must be provided',
@@ -20,7 +20,7 @@ export const submitKycSchema = z.object({
   country: z.string().trim().min(2).max(80).optional(),
   phoneNumber: z.string().trim().min(5).max(40).optional(),
   whatsappLink: z.string().trim().min(5).max(300).optional(),
-  stellarPublicKey: stellarPublicKeySchema.optional(),
+  stellarPublicKey: z.union([stellarPublicKeySchema, z.literal(''), z.null()]).optional(),
   kycDocumentUrl: z.string().trim().min(3, 'KYC document URL or file reference is required'),
   kycSelfieUrl: z.string().trim().min(3).optional(),
 })
